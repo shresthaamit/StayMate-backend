@@ -963,6 +963,7 @@ class HotelCallAPITests(APITestCase):
         controller = HotelConversationController(call)
 
         result = controller.start_conversation()
+        call.refresh_from_db()
 
         self.assertEqual(
             result["current_question"],
@@ -972,6 +973,7 @@ class HotelCallAPITests(APITestCase):
         responses = [
             ("Yes, we have 2 rooms available.", "price"),
             ("NPR 6000 per room per night.", "breakfast"),
+
             ("Yes, breakfast is included.", "airport_pickup"),
             ("No, we do not provide airport pickup.", "check_in_out"),
         ]
@@ -1010,6 +1012,149 @@ class HotelCallAPITests(APITestCase):
             call.response_data["check_out_time"],
             "11:00"
         )
+
+
+    def test_controller_completes_nepali_conversation(self):
+        call_id = self.create_call()
+        call = HotelCall.objects.get(pk=call_id)
+
+        call.target_language = "ne"
+        call.save(update_fields=["target_language"])
+
+        controller = HotelConversationController(call)
+
+        result = controller.start_conversation()
+
+        call.refresh_from_db()
+
+        self.assertEqual(result["current_question"], "availability")
+        self.assertIn("नमस्कार", str(call.transcript))
+
+        responses = [
+            ("२ वटा कोठा उपलब्ध छन्।", "price"),
+            ("प्रति रात रु २,५०० पर्छ।", "breakfast"),
+            ("हो, बिहानको खाना समावेश छ।", "airport_pickup"),
+            ("विमानस्थल पिकअप उपलब्ध छैन।", "check_in_out"),
+        ]
+
+        for hotel_response, expected_question in responses:
+            result = controller.handle_response(hotel_response)
+            self.assertEqual(
+                result["current_question"],
+                expected_question
+            )
+
+        result = controller.handle_response(
+            "Check-in २:०० PM and check-out ११:०० AM"
+        )
+
+        call.refresh_from_db()
+
+        self.assertTrue(result["completed"])
+        self.assertEqual(call.status, HotelCall.Status.COMPLETED)
+        self.assertTrue(call.response_data["conversation"]["completed"])
+        self.assertEqual(
+            len(call.response_data["conversation"]["completed_questions"]),
+            5
+        )
+
+    def test_controller_requests_clarification_for_unclear_availability(self):
+        call_id = self.create_call()
+        call = HotelCall.objects.get(pk=call_id)
+
+        controller = HotelConversationController(call)
+        controller.start_conversation()
+
+        result = controller.handle_response("I am not sure.")
+
+        call.refresh_from_db()
+
+        self.assertFalse(result["completed"])
+        self.assertEqual(result["current_question"], "availability")
+        self.assertEqual(
+            call.response_data["conversation"]["clarification_attempts"]["availability"],
+            1
+        )
+        self.assertIn("assistant", str(call.transcript))
+
+        
+    def test_controller_accepts_corrected_availability_after_clarification(self):
+        call_id = self.create_call()
+        call = HotelCall.objects.get(pk=call_id)
+
+        controller = HotelConversationController(call)
+        controller.start_conversation()
+
+        # First response is unclear.
+        result = controller.handle_response("I am not sure.")
+
+        self.assertEqual(result["current_question"], "availability")
+
+        # Receptionist gives a clear answer after clarification.
+        result = controller.handle_response(
+            "Yes, we have 2 rooms available."
+        )
+
+        call.refresh_from_db()
+
+        self.assertEqual(result["current_question"], "price")
+        self.assertEqual(
+            call.response_data["availability"],
+            True
+        )
+        self.assertEqual(
+            call.response_data["available_rooms"],
+            2
+        )
+        self.assertEqual(
+            call.response_data["conversation"]["clarification_attempts"]["availability"],
+            0
+        )
+
+
+    def test_controller_marks_availability_for_review_after_max_clarifications(self):
+        call_id = self.create_call()
+        call = HotelCall.objects.get(pk=call_id)
+
+        controller = HotelConversationController(call)
+        controller.start_conversation()
+
+        # First unclear response.
+        result = controller.handle_response("I am not sure.")
+        self.assertEqual(result["current_question"], "availability")
+
+        # Second unclear response.
+        result = controller.handle_response("Maybe, I don't know.")
+        self.assertEqual(result["current_question"], "availability")
+
+        # Third unclear response: no more clarification attempts.
+        result = controller.handle_response("I cannot confirm.")
+
+        call.refresh_from_db()
+
+        self.assertEqual(result["current_question"], "price")
+        self.assertFalse(result["completed"])
+
+        self.assertEqual(
+            call.response_data["conversation"]["unresolved_questions"],
+            ["availability"]
+        )
+
+        self.assertEqual(
+            call.response_data["answer_status"]["availability"],
+            "needs_review"
+        )
+
+        self.assertEqual(
+            call.response_data["conversation"]["clarification_attempts"]["availability"],
+            2
+        )
+        self.assertEqual(
+            call.response_data["answers"]["availability"]["response_status"],
+            "needs_review"
+        )
+
+
 class TravellerResultsAPITests(APITestCase):
 
     def setUp(self):

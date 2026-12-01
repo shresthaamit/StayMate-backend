@@ -257,7 +257,6 @@ class HotelConversationController:
                 "There is no active question."
             )
 
-        # Process and persist the hotel's answer.
         process_and_store_hotel_response(
             call,
             question_key,
@@ -276,7 +275,6 @@ class HotelConversationController:
 
         if self._is_answer_complete(question_key, answer):
             progress["completed_questions"].append(question_key)
-
             progress["clarification_attempts"][question_key] = 0
 
             result = self._advance(
@@ -290,11 +288,12 @@ class HotelConversationController:
             attempts = progress["clarification_attempts"].get(
                 question_key,
                 0,
-            ) + 1
+            )
 
-            progress["clarification_attempts"][question_key] = attempts
+            if attempts < self.MAX_CLARIFICATIONS:
+                attempts += 1
+                progress["clarification_attempts"][question_key] = attempts
 
-            if attempts <= self.MAX_CLARIFICATIONS:
                 message = self._clarification_message(
                     question_key,
                     answer,
@@ -315,15 +314,21 @@ class HotelConversationController:
                 }
 
             else:
-                progress["unresolved_questions"].append(question_key)
+                if question_key not in progress["unresolved_questions"]:
+                    progress["unresolved_questions"].append(question_key)
 
-                answer_status = response_data.get(
-                    "answer_status",
-                    {},
-                )
-
+                
+                answer_status = response_data.get("answer_status", {})
                 answer_status[question_key] = "needs_review"
                 response_data["answer_status"] = answer_status
+
+                answers = response_data.get("answers", {})
+                answer_record = answers.get(question_key, {})
+
+                answer_record["response_status"] = "needs_review"
+                answers[question_key] = answer_record
+                response_data["answers"] = answers
+
 
                 result = self._advance(
                     call,
