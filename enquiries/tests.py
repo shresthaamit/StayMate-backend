@@ -2019,6 +2019,45 @@ class HotelResponseProcessorTests(SimpleTestCase):
         )
 
         self.assertEqual(result["response_status"], "unknown")
+    def test_extracts_room_count_from_nepali_number_words(self):
+        result = self.processor.process_response(
+            "availability",
+            "अहिले दुईवटा कोठा खाली छन्।"
+        )
+
+        self.assertEqual(result["available_rooms"], 2)
+        self.assertTrue(result["availability"])
+        self.assertEqual(result["response_status"], "complete")
+
+    def test_extracts_nepali_price_multiplier(self):
+        result = self.processor.process_response(
+            "price",
+            "एउटा कोठाको २५ सय रुपैयाँ पर्छ।"
+        )
+
+        self.assertEqual(
+            result["quoted_price_per_room_per_night"],
+            "2500"
+        )
+        self.assertEqual(result["currency"], "NPR")
+
+    def test_understands_mixed_language_breakfast_response(self):
+        result = self.processor.process_response(
+            "breakfast",
+            "Breakfast मिल्छ।"
+        )
+
+        self.assertTrue(result["breakfast_included"])
+        self.assertEqual(result["response_status"], "complete")
+
+    def test_recognises_indirect_nepali_unknown_response(self):
+        result = self.processor.process_response(
+            "availability",
+            "अहिले confirm गर्न सक्दैनौँ।"
+        )
+
+        self.assertIsNone(result["availability"])
+        self.assertEqual(result["response_status"], "unknown")
 
 class HotelCallingWorkflowTests(SimpleTestCase):
 

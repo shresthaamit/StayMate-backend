@@ -14,6 +14,20 @@ class HotelResponseProcessor:
         "०१२३४५६७८९",
         "0123456789",
     )
+    NEPALI_NUMBER_WORDS = {
+        "एक": 1,
+        "दुई": 2,
+        "तीन": 3,
+        "चार": 4,
+        "पाँच": 5,
+        "पाच": 5,
+        "छ": 6,
+        "सात": 7,
+        "आठ": 8,
+        "नौ": 9,
+        "दश": 10,
+        "दस": 10,
+    }
 
     UNKNOWN_TERMS = (
         "not sure",
@@ -27,6 +41,11 @@ class HotelResponseProcessor:
         "थाहा छैन",
         "निश्चित छैन",
         "पुष्टि गर्न सक्दैन",
+        "confirm गर्न सक्दैन",
+        "confirm गर्न सक्दैनौँ",
+        "confirm गर्न सक्दैनौं",
+        "गर्न सक्दैनौँ",
+        "गर्न सक्दैनौं",
     )
 
     NEGATIVE_TERMS = (
@@ -58,6 +77,9 @@ class HotelResponseProcessor:
         "दिन्छ",
         "गर्छ",
         "हुन्छ",
+        "खाली छ",
+        "खाली छन्",
+        "कोठा खाली",
     )
 
     def normalize(self, text):
@@ -102,9 +124,8 @@ class HotelResponseProcessor:
             return True
 
         return None
-
     def extract_price(self, text):
-        """Extract a numeric price and recognized currency."""
+        """Extract numeric prices and recognized currencies."""
 
         normalized = self.normalize(text)
 
@@ -120,6 +141,17 @@ class HotelResponseProcessor:
             }
 
         amount = match.group(1).replace(",", "")
+
+        # Handle Nepali price expressions such as 25 सय.
+        multiplier_match = re.search(
+            r"(\d+)\s*सय",
+            normalized,
+        )
+
+        if multiplier_match:
+            amount = str(
+                int(multiplier_match.group(1)) * 100
+            )
 
         currency = None
 
@@ -139,12 +171,12 @@ class HotelResponseProcessor:
             "quoted_price_per_room_per_night": amount,
             "currency": currency,
         }
-
     def extract_available_rooms(self, text):
-        """Extract a room count from English or Nepali text."""
+        """Extract room counts from English and Nepali responses."""
 
         normalized = self.normalize(text)
 
+        # First, look for numeric room counts.
         match = re.search(
             r"(?<!\w)(\d+)\s*(?:(?:वटा)\s*)?(?:rooms?|कोठा)",
             normalized,
@@ -152,6 +184,15 @@ class HotelResponseProcessor:
 
         if match:
             return int(match.group(1))
+
+        # Then, look for Nepali number words.
+        for word, number in self.NEPALI_NUMBER_WORDS.items():
+            pattern = (
+                rf"{re.escape(word)}\s*(?:वटा\s*)?(?:कोठा)"
+            )
+
+            if re.search(pattern, normalized):
+                return number
 
         return None
 
@@ -237,6 +278,25 @@ class HotelResponseProcessor:
             "raw_response": text if isinstance(text, str) else "",
             "response_status": "unclear",
         }
+
+        # Initialise the expected fields before checking the response.
+        if question_key == "availability":
+            result["availability"] = None
+            result["available_rooms"] = None
+
+        elif question_key == "price":
+            result["quoted_price_per_room_per_night"] = None
+            result["currency"] = None
+
+        elif question_key == "breakfast":
+            result["breakfast_included"] = None
+
+        elif question_key == "airport_pickup":
+            result["airport_pickup"] = None
+
+        elif question_key == "check_in_out":
+            result["check_in_time"] = None
+            result["check_out_time"] = None
 
         if not normalized:
             result["response_status"] = "unknown"
