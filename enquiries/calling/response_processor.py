@@ -125,34 +125,11 @@ class HotelResponseProcessor:
 
         return None
     def extract_price(self, text):
-        """Extract numeric prices and recognized currencies."""
+        """Extract numeric prices and recognized currencies independently."""
 
         normalized = self.normalize(text)
 
-        match = re.search(
-            r"(?<!\d)(\d[\d,]*(?:\.\d+)?)",
-            normalized,
-        )
-
-        if not match:
-            return {
-                "quoted_price_per_room_per_night": None,
-                "currency": None,
-            }
-
-        amount = match.group(1).replace(",", "")
-
-        # Handle Nepali price expressions such as 25 सय.
-        multiplier_match = re.search(
-            r"(\d+)\s*सय",
-            normalized,
-        )
-
-        if multiplier_match:
-            amount = str(
-                int(multiplier_match.group(1)) * 100
-            )
-
+        # Detect currency independently of the price amount.
         currency = None
 
         if re.search(
@@ -167,16 +144,39 @@ class HotelResponseProcessor:
         elif re.search(r"\binr\b|₹", normalized):
             currency = "INR"
 
+        # Extract the numeric amount, if provided.
+        match = re.search(
+            r"(?<!\d)(\d[\d,]*(?:\.\d+)?)",
+            normalized,
+        )
+
+        amount = None
+
+        if match:
+            amount = match.group(1).replace(",", "")
+
+            # Handle Nepali price expressions such as 25 सय.
+            multiplier_match = re.search(
+                r"(\d+)\s*सय",
+                normalized,
+            )
+
+            if multiplier_match:
+                amount = str(
+                    int(multiplier_match.group(1)) * 100
+                )
+
         return {
             "quoted_price_per_room_per_night": amount,
             "currency": currency,
         }
+
     def extract_available_rooms(self, text):
         """Extract room counts from English and Nepali responses."""
 
         normalized = self.normalize(text)
 
-        # First, look for numeric room counts.
+        # First, look for numeric room counts with room-related words.
         match = re.search(
             r"(?<!\w)(\d+)\s*(?:(?:वटा)\s*)?(?:rooms?|कोठा)",
             normalized,
@@ -185,7 +185,7 @@ class HotelResponseProcessor:
         if match:
             return int(match.group(1))
 
-        # Then, look for Nepali number words.
+        # Then, look for Nepali number words with room-related words.
         for word, number in self.NEPALI_NUMBER_WORDS.items():
             pattern = (
                 rf"{re.escape(word)}\s*(?:वटा\s*)?(?:कोठा)"
@@ -193,6 +193,13 @@ class HotelResponseProcessor:
 
             if re.search(pattern, normalized):
                 return number
+
+        # A short clarification may contain only a number, e.g. "2" or "२".
+        if re.fullmatch(r"\d+", normalized):
+            room_count = int(normalized)
+
+            if room_count > 0:
+                return room_count
 
         return None
 

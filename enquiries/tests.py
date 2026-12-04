@@ -454,6 +454,93 @@ class HotelCallAPITests(APITestCase):
             call.response_data["answers"]
         )
 
+    def test_merges_price_currency_clarification(self):
+        call_id = self.create_call()
+        call = HotelCall.objects.get(pk=call_id)
+
+        process_and_store_hotel_response(
+            call,
+            "price",
+            "The room costs 2500."
+        )
+
+        call.refresh_from_db()
+
+        process_and_store_hotel_response(
+            call,
+            "price",
+            "NPR."
+        )
+
+        call.refresh_from_db()
+
+        answer = call.response_data["answers"]["price"]
+
+        self.assertEqual(
+            answer["quoted_price_per_room_per_night"],
+            "2500"
+        )
+        self.assertEqual(answer["currency"], "NPR")
+        self.assertEqual(answer["response_status"], "complete")
+        self.assertEqual(len(answer["response_history"]), 2)
+
+
+    def test_merges_availability_room_count_clarification(self):
+        call_id = self.create_call()
+        call = HotelCall.objects.get(pk=call_id)
+
+        process_and_store_hotel_response(
+            call,
+            "availability",
+            "Yes, rooms are available."
+        )
+
+        call.refresh_from_db()
+
+        process_and_store_hotel_response(
+            call,
+            "availability",
+            "2"
+        )
+
+        call.refresh_from_db()
+
+        answer = call.response_data["answers"]["availability"]
+
+        self.assertIs(answer["availability"], True)
+        self.assertEqual(answer["available_rooms"], 2)
+        self.assertEqual(answer["response_status"], "complete")
+        self.assertEqual(len(answer["response_history"]), 2)
+
+
+    def test_merges_check_in_and_check_out_clarifications(self):
+        call_id = self.create_call()
+        call = HotelCall.objects.get(pk=call_id)
+
+        process_and_store_hotel_response(
+            call,
+            "check_in_out",
+            "Check-in is at 2 PM."
+        )
+
+        call.refresh_from_db()
+
+        process_and_store_hotel_response(
+            call,
+            "check_in_out",
+            "Check-out is at 11 AM."
+        )
+
+        call.refresh_from_db()
+
+        answer = call.response_data["answers"]["check_in_out"]
+
+        self.assertEqual(answer["check_in_time"], "14:00")
+        self.assertEqual(answer["check_out_time"], "11:00")
+        self.assertEqual(answer["response_status"], "complete")
+        self.assertEqual(len(answer["response_history"]), 2)
+
+
     def test_rejects_empty_hotel_response(self):
         call_id = self.create_call()
         call = HotelCall.objects.get(pk=call_id)
@@ -1821,6 +1908,26 @@ class HotelResponseProcessorTests(SimpleTestCase):
         self.processor = HotelResponseProcessor()
 
     # Answer detection
+
+    def test_extracts_currency_without_price(self):
+        result = self.processor.extract_price("NPR.")
+
+        self.assertIsNone(
+            result["quoted_price_per_room_per_night"]
+        )
+        self.assertEqual(result["currency"], "NPR")
+
+
+    def test_extracts_standalone_room_count(self):
+        result = self.processor.extract_available_rooms("2")
+
+        self.assertEqual(result, 2)
+
+
+    def test_extracts_standalone_nepali_digit_room_count(self):
+        result = self.processor.extract_available_rooms("२")
+
+        self.assertEqual(result, 2)
 
     def test_detects_english_positive_answer(self):
         self.assertIs(
