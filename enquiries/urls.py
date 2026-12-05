@@ -3,9 +3,17 @@ from django.urls import path
 
 from .views import (
     TravellerRequirementListCreateView,
-    TravellerRequirementDetailView,  HotelMatchGenerateView,HotelCallListCreateView,HotelCallDetailView, HotelCallSimulateView, TravellerResultsView,TravellerHotelCompareView
+    TravellerRequirementDetailView,
+    HotelMatchGenerateView,
+    HotelCallListCreateView,
+    HotelCallDetailView,
+    HotelCallSimulateView,
+    HotelCallConversationStartView,
+    HotelCallConversationRespondView,
+    HotelCallConversationStatusView,
+    TravellerResultsView,
+    TravellerHotelCompareView,
 )
-
 urlpatterns = [
     path(
         "",
@@ -49,5 +57,19 @@ path(
     TravellerHotelCompareView.as_view(),
     name="requirement-compare",
 ),
-
+path(
+    "calls/<int:pk>/conversation/start/",
+    HotelCallConversationStartView.as_view(),
+    name="hotel-call-conversation-start",
+),
+path(
+    "calls/<int:pk>/conversation/respond/",
+    HotelCallConversationRespondView.as_view(),
+    name="hotel-call-conversation-respond",
+),
+path(
+    "calls/<int:pk>/conversation/status/",
+    HotelCallConversationStatusView.as_view(),
+    name="hotel-call-conversation-status",
+),
 ]

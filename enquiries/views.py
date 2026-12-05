@@ -12,7 +12,7 @@ from .serializers import HotelMatchSerializer,TravellerRequirementSerializer, Ho
 from .services import generate_hotel_matches, resolve_hotel_contact
 from .models import TravellerRequirement, HotelCall, HotelMatch
 from .calling.workflow import execute_hotel_call
-
+from .calling.controller import HotelConversationController
 
 class TravellerRequirementListCreateView(generics.ListCreateAPIView):
     serializer_class = TravellerRequirementSerializer
@@ -555,6 +555,99 @@ class TravellerHotelCompareView(APIView):
                 "requirement_id": requirement.id,
                 "total_compared": len(ordered_matches),
                 "results": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+class HotelCallConversationStartView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        call = get_object_or_404(
+            HotelCall.objects.select_related(
+                "hotel_match",
+                "hotel_match__hotel",
+                "hotel_match__requirement",
+                "hotel_match__matched_room_type",
+            ),
+            pk=pk,
+            hotel_match__requirement__user=request.user,
+        )
+
+        controller = HotelConversationController(call)
+
+        try:
+            result = controller.start_conversation()
+        except ValueError as exc:
+            raise ValidationError(str(exc))
+
+        return Response(
+            result,
+            status=status.HTTP_200_OK,
+        )
+
+
+class HotelCallConversationRespondView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        call = get_object_or_404(
+            HotelCall.objects.select_related(
+                "hotel_match",
+                "hotel_match__hotel",
+                "hotel_match__requirement",
+                "hotel_match__matched_room_type",
+            ),
+            pk=pk,
+            hotel_match__requirement__user=request.user,
+        )
+
+        response_text = request.data.get("response_text")
+
+        if not isinstance(response_text, str) or not response_text.strip():
+            raise ValidationError({
+                "response_text": "A non-empty response_text string is required."
+            })
+
+        controller = HotelConversationController(call)
+
+        try:
+            result = controller.handle_response(response_text)
+        except ValueError as exc:
+            raise ValidationError(str(exc))
+
+        return Response(
+            result,
+            status=status.HTTP_200_OK,
+        )
+
+
+class HotelCallConversationStatusView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        call = get_object_or_404(
+            HotelCall.objects.select_related(
+                "hotel_match",
+                "hotel_match__hotel",
+                "hotel_match__requirement",
+            ),
+            pk=pk,
+            hotel_match__requirement__user=request.user,
+        )
+
+        response_data = call.response_data or {}
+        conversation_data = response_data.get("conversation") or {}
+
+        return Response(
+            {
+                "call_id": call.id,
+                "status": call.status,
+                "completed": conversation_data.get("completed", False),
+                "current_question": conversation_data.get("current_question"),
+                "response_data": response_data,
+                "transcript": call.transcript or [],
+                "started_at": call.started_at,
+                "completed_at": call.completed_at,
             },
             status=status.HTTP_200_OK,
         )

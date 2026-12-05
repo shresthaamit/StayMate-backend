@@ -556,7 +556,146 @@ class HotelCallAPITests(APITestCase):
 
         self.assertEqual(call.transcript, [])
         self.assertEqual(call.response_data, {})
+    def test_api_can_start_conversation(self):
+        call_id = self.create_call()
 
+        response = self.client.post(
+            f"/api/enquiries/calls/{call_id}/conversation/start/",
+            {},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], "in_progress")
+        self.assertEqual(response.data["current_question"], "availability")
+
+        call = HotelCall.objects.get(pk=call_id)
+
+        self.assertEqual(call.status, HotelCall.Status.IN_PROGRESS)
+        self.assertIsNotNone(call.started_at)
+        self.assertGreater(len(call.transcript), 0)
+
+    def test_api_cannot_start_conversation_twice(self):
+        call_id = self.create_call()
+
+        first_response = self.client.post(
+            f"/api/enquiries/calls/{call_id}/conversation/start/",
+            {},
+            format="json",
+        )
+
+        second_response = self.client.post(
+            f"/api/enquiries/calls/{call_id}/conversation/start/",
+            {},
+            format="json",
+        )
+
+        self.assertEqual(
+            first_response.status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            second_response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_api_can_submit_hotel_response(self):
+        call_id = self.create_call()
+
+        self.client.post(
+            f"/api/enquiries/calls/{call_id}/conversation/start/",
+            {},
+            format="json",
+        )
+
+        response = self.client.post(
+            f"/api/enquiries/calls/{call_id}/conversation/respond/",
+            {
+                "response_text": "Yes, we have 2 rooms available."
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], "in_progress")
+        self.assertEqual(response.data["current_question"], "price")
+
+        call = HotelCall.objects.get(pk=call_id)
+
+        self.assertIs(
+            call.response_data["availability"],
+            True,
+        )
+        self.assertEqual(
+            call.response_data["available_rooms"],
+            2,
+        )
+
+    def test_api_returns_conversation_status(self):
+        call_id = self.create_call()
+
+        self.client.post(
+            f"/api/enquiries/calls/{call_id}/conversation/start/",
+            {},
+            format="json",
+        )
+
+        response = self.client.get(
+            f"/api/enquiries/calls/{call_id}/conversation/status/",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["call_id"], call_id)
+        self.assertEqual(
+            response.data["status"],
+            HotelCall.Status.IN_PROGRESS,
+        )
+        self.assertFalse(response.data["completed"])
+        self.assertEqual(
+            response.data["current_question"],
+            "availability",
+        )
+        self.assertGreater(len(response.data["transcript"]), 0)
+
+    def test_api_rejects_empty_hotel_response(self):
+        call_id = self.create_call()
+
+        self.client.post(
+            f"/api/enquiries/calls/{call_id}/conversation/start/",
+            {},
+            format="json",
+        )
+
+        response = self.client.post(
+            f"/api/enquiries/calls/{call_id}/conversation/respond/",
+            {"response_text": "   "},
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_api_prevents_another_traveller_accessing_call(self):
+        call_id = self.create_call()
+
+        another_user = User.objects.create_user(
+            username="anothertraveller",
+            email="another@example.com",
+            password="TestPassword123!",
+        )
+
+        self.client.force_authenticate(user=another_user)
+
+        response = self.client.get(
+            f"/api/enquiries/calls/{call_id}/conversation/status/",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
     def create_call(self):
         response = self.client.post(
             self.calls_url,
