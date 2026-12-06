@@ -3,10 +3,14 @@ from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
 from rest_framework_simplejwt.views import TokenRefreshView
-
+from django.http import JsonResponse
 from accounts.views import EmailLoginView
 
-
+def health_check(request):
+    return JsonResponse({
+        "service": "StayMate Django Backend",
+        "status": "healthy",
+    })
 urlpatterns = [
     path('admin/', admin.site.urls),
 
@@ -25,7 +29,9 @@ urlpatterns = [
     ),
     path('api/hotels/', include('hotels.urls')),
     path("api/enquiries/", include("enquiries.urls")),
+    path("health/", health_check),
 ]
+
 if settings.DEBUG:
     urlpatterns += static(
         settings.MEDIA_URL,

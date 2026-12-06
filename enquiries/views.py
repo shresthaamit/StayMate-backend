@@ -13,7 +13,9 @@ from .services import generate_hotel_matches, resolve_hotel_contact
 from .models import TravellerRequirement, HotelCall, HotelMatch
 from .calling.workflow import execute_hotel_call
 from .calling.controller import HotelConversationController
-
+from .calling.voice_authentication import VoiceSessionAuthentication
+from .calling.voice_sessions import create_voice_session_token
+from django.http import Http404
 class TravellerRequirementListCreateView(generics.ListCreateAPIView):
     serializer_class = TravellerRequirementSerializer
     permission_classes = [IsAuthenticated]
@@ -585,6 +587,31 @@ class HotelCallConversationStartView(APIView):
             status=status.HTTP_200_OK,
         )
 
+class HotelCallVoiceSessionView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        call = get_object_or_404(
+            HotelCall.objects.select_related(
+                "hotel_match",
+                "hotel_match__requirement",
+            ),
+            pk=pk,
+            hotel_match__requirement__user=request.user,
+        )
+
+        token = create_voice_session_token(call)
+
+        return Response(
+            {
+                "call_id": call.pk,
+                "voice_session_token": token,
+                "token_type": "Bearer",
+                "expires_in": 300,
+            },
+            status=status.HTTP_200_OK,
+        )
+
 
 class HotelCallConversationRespondView(APIView):
     permission_classes = [IsAuthenticated]
@@ -634,6 +661,97 @@ class HotelCallConversationStatusView(APIView):
             pk=pk,
             hotel_match__requirement__user=request.user,
         )
+
+        response_data = call.response_data or {}
+        conversation_data = response_data.get("conversation") or {}
+
+        return Response(
+            {
+                "call_id": call.id,
+                "status": call.status,
+                "completed": conversation_data.get("completed", False),
+                "current_question": conversation_data.get("current_question"),
+                "response_data": response_data,
+                "transcript": call.transcript or [],
+                "started_at": call.started_at,
+                "completed_at": call.completed_at,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+
+
+class VoiceSessionAPIView(APIView):
+    authentication_classes = [VoiceSessionAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def get_call(self, request, pk):
+        token_payload = request.auth
+
+        # A token can only access its own HotelCall.
+        if token_payload.get("call_id") != pk:
+            raise Http404
+
+        return get_object_or_404(
+            HotelCall.objects.select_related(
+                "hotel_match",
+                "hotel_match__hotel",
+                "hotel_match__requirement",
+                "hotel_match__matched_room_type",
+            ),
+            pk=pk,
+            hotel_match__requirement__user_id=request.user.pk,
+        )
+
+
+class VoiceServiceConversationStartView(VoiceSessionAPIView):
+
+    def post(self, request, pk):
+        call = self.get_call(request, pk)
+
+        controller = HotelConversationController(call)
+
+        try:
+            result = controller.start_conversation()
+        except ValueError as exc:
+            raise ValidationError(str(exc))
+
+        return Response(
+            result,
+            status=status.HTTP_200_OK,
+        )
+
+
+class VoiceServiceConversationRespondView(VoiceSessionAPIView):
+
+    def post(self, request, pk):
+        call = self.get_call(request, pk)
+
+        response_text = request.data.get("response_text")
+
+        if not isinstance(response_text, str) or not response_text.strip():
+            raise ValidationError({
+                "response_text": "A non-empty response_text string is required."
+            })
+
+        controller = HotelConversationController(call)
+
+        try:
+            result = controller.handle_response(response_text)
+        except ValueError as exc:
+            raise ValidationError(str(exc))
+
+        return Response(
+            result,
+            status=status.HTTP_200_OK,
+        )
+
+
+class VoiceServiceConversationStatusView(VoiceSessionAPIView):
+
+    def get(self, request, pk):
+        call = self.get_call(request, pk)
 
         response_data = call.response_data or {}
         conversation_data = response_data.get("conversation") or {}

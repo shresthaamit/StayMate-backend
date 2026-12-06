@@ -9,10 +9,14 @@ from .views import (
     HotelCallDetailView,
     HotelCallSimulateView,
     HotelCallConversationStartView,
+    HotelCallVoiceSessionView,
     HotelCallConversationRespondView,
     HotelCallConversationStatusView,
     TravellerResultsView,
     TravellerHotelCompareView,
+    VoiceServiceConversationStartView,
+VoiceServiceConversationRespondView,
+VoiceServiceConversationStatusView,
 )
 urlpatterns = [
     path(
@@ -71,5 +75,25 @@ path(
     "calls/<int:pk>/conversation/status/",
     HotelCallConversationStatusView.as_view(),
     name="hotel-call-conversation-status",
+),
+path(
+    "calls/<int:pk>/voice-session/",
+    HotelCallVoiceSessionView.as_view(),
+    name="hotel-call-voice-session",
+),
+path(
+    "voice/calls/<int:pk>/conversation/start/",
+    VoiceServiceConversationStartView.as_view(),
+    name="voice-conversation-start",
+),
+path(
+    "voice/calls/<int:pk>/conversation/respond/",
+    VoiceServiceConversationRespondView.as_view(),
+    name="voice-conversation-respond",
+),
+path(
+    "voice/calls/<int:pk>/conversation/status/",
+    VoiceServiceConversationStatusView.as_view(),
+    name="voice-conversation-status",
 ),
 ]

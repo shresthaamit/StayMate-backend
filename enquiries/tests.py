@@ -21,6 +21,13 @@ from enquiries.calling.workflow import (
     process_and_store_hotel_response,
     process_hotel_response,
 )
+from unittest.mock import patch
+
+from enquiries.calling.voice_sessions import (
+    verify_voice_session_token,
+    create_voice_session_token,
+    VoiceSessionTokenError,
+)
 User = get_user_model()
 
 
@@ -709,6 +716,78 @@ class HotelCallAPITests(APITestCase):
         )
 
         return response.data["id"]
+
+    def test_owner_can_generate_voice_session_token(self):
+        call_id = self.create_call()
+
+        response = self.client.post(
+            f"/api/enquiries/calls/{call_id}/voice-session/",
+            {},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["call_id"], call_id)
+        self.assertEqual(response.data["token_type"], "Bearer")
+        self.assertEqual(response.data["expires_in"], 300)
+
+        token = response.data["voice_session_token"]
+        payload = verify_voice_session_token(token)
+
+        self.assertEqual(payload["purpose"], "voice_session")
+        self.assertEqual(payload["call_id"], call_id)
+        self.assertEqual(payload["user_id"], self.user.id)
+
+    def test_unauthenticated_user_cannot_generate_voice_session_token(self):
+        call_id = self.create_call()
+
+        self.client.force_authenticate(user=None)
+
+        response = self.client.post(
+            f"/api/enquiries/calls/{call_id}/voice-session/",
+            {},
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_another_traveller_cannot_generate_voice_session_token(self):
+        call_id = self.create_call()
+
+        another_user = User.objects.create_user(
+            username="voiceanother",
+            email="voiceanother@example.com",
+            password="TestPassword123!",
+        )
+
+        self.client.force_authenticate(user=another_user)
+
+        response = self.client.post(
+            f"/api/enquiries/calls/{call_id}/voice-session/",
+            {},
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+    def test_expired_voice_session_token_is_rejected(self):
+        call_id = self.create_call()
+        call = HotelCall.objects.get(pk=call_id)
+
+        token = create_voice_session_token(call)
+
+        with patch(
+            "enquiries.calling.voice_sessions.VOICE_SESSION_TOKEN_MAX_AGE",
+            -1,
+        ):
+            with self.assertRaises(VoiceSessionTokenError):
+                verify_voice_session_token(token)
 
     def test_queued_call_can_be_simulated(self):
         call_id = self.create_call()
