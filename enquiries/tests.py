@@ -120,6 +120,7 @@ class HotelMatchAPITests(APITestCase):
         self.url = (
             f"/api/enquiries/{self.requirement.id}/matches/"
         )
+    
 
     def test_owner_can_generate_matches(self):
         self.client.force_authenticate(user=self.user)
@@ -738,6 +739,91 @@ class HotelCallAPITests(APITestCase):
         self.assertEqual(payload["call_id"], call_id)
         self.assertEqual(payload["user_id"], self.user.id)
 
+    def authenticate_with_voice_session(self, call_id):
+        call = HotelCall.objects.get(pk=call_id)
+        token = create_voice_session_token(call)
+
+        self.client.force_authenticate(user=None)
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+
+        return token
+
+    def test_voice_session_token_can_start_conversation(self):
+        call_id = self.create_call()
+        self.authenticate_with_voice_session(call_id)
+
+        response = self.client.post(
+            f"/api/enquiries/voice/calls/{call_id}/conversation/start/",
+            {},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+    def test_voice_session_token_can_submit_response(self):
+        call_id = self.create_call()
+        self.authenticate_with_voice_session(call_id)
+
+        start_response = self.client.post(
+            f"/api/enquiries/voice/calls/{call_id}/conversation/start/",
+            {},
+            format="json",
+        )
+        self.assertEqual(start_response.status_code, status.HTTP_200_OK)
+
+        response = self.client.post(
+            f"/api/enquiries/voice/calls/{call_id}/conversation/respond/",
+            {"response_text": "Yes, we have rooms available."},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_voice_session_token_can_retrieve_conversation_status(self):
+        call_id = self.create_call()
+        self.authenticate_with_voice_session(call_id)
+
+        response = self.client.get(
+            f"/api/enquiries/voice/calls/{call_id}/conversation/status/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["call_id"], call_id)
+
+    def test_voice_endpoints_reject_missing_token(self):
+        call_id = self.create_call()
+
+        self.client.force_authenticate(user=None)
+        self.client.credentials()
+
+        response = self.client.get(
+            f"/api/enquiries/voice/calls/{call_id}/conversation/status/"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_voice_endpoints_reject_invalid_token(self):
+        call_id = self.create_call()
+
+        self.client.force_authenticate(user=None)
+        self.client.credentials(
+            HTTP_AUTHORIZATION="Bearer invalid-token"
+        )
+
+        response = self.client.get(
+            f"/api/enquiries/voice/calls/{call_id}/conversation/status/"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+
+
     def test_unauthenticated_user_cannot_generate_voice_session_token(self):
         call_id = self.create_call()
 
@@ -775,7 +861,74 @@ class HotelCallAPITests(APITestCase):
             response.status_code,
             status.HTTP_404_NOT_FOUND,
         )
+    def test_voice_token_cannot_access_another_call(self):
+        first_call_id = self.create_call()
 
+        second_hotel = Hotel.objects.create(
+            organisation=self.organisation,
+            name="Second Call Test Hotel",
+            hotel_type="hotel",
+            star_rating=3,
+            country="Nepal",
+            province="Gandaki",
+            city="Pokhara",
+            area="Lakeside",
+            address="Second test address, Pokhara, Nepal",
+            contact_phone="+9779800000001",
+            status="active",
+            is_verified=True,
+        )
+
+        second_room_type = RoomType.objects.create(
+            hotel=second_hotel,
+            name="Second Test Double Room",
+            max_occupancy=2,
+            adult_capacity=2,
+            child_capacity=0,
+            total_rooms=2,
+            bed_type="double",
+            number_of_beds=1,
+            base_price_per_night=Decimal("6000.00"),
+            currency="NPR",
+            breakfast_included=True,
+            included_services=["breakfast"],
+            is_active=True,
+        )
+
+        second_match = HotelMatch.objects.create(
+            requirement=self.requirement,
+            hotel=second_hotel,
+            matched_room_type=second_room_type,
+            match_score=75,
+            match_reasons=["Second test match"],
+            estimated_price_per_night=Decimal("6000.00"),
+            currency="NPR",
+            status=HotelMatch.Status.SHORTLISTED,
+        )
+
+        second_response = self.client.post(
+            f"/api/enquiries/matches/{second_match.id}/calls/",
+            {},
+            format="json",
+        )
+
+        self.assertEqual(
+            second_response.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        second_call_id = second_response.data["id"]
+
+        self.authenticate_with_voice_session(first_call_id)
+
+        response = self.client.get(
+            f"/api/enquiries/voice/calls/{second_call_id}/conversation/status/"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
     def test_expired_voice_session_token_is_rejected(self):
         call_id = self.create_call()
         call = HotelCall.objects.get(pk=call_id)
