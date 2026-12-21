@@ -124,6 +124,47 @@ class HotelResponseProcessor:
             return True
 
         return None
+    def detect_availability_answer(self, text):
+        """Detect clear room availability responses without accepting unrelated text."""
+
+        normalized = self.normalize(text)
+
+        if not normalized:
+            return None
+
+        if any(term in normalized for term in self.UNKNOWN_TERMS):
+            return None
+
+        # Explicit negative answers take priority.
+        if any(term in normalized for term in self.NEGATIVE_TERMS):
+            return False
+
+        if re.search(r"\bno\b", normalized):
+            return False
+
+        if re.search(r"(?<!\w)होइन(?!\w)", normalized):
+            return False
+
+        # Accept "हो" only when it is the complete answer.
+        if re.fullmatch(r"\s*हो[।.!?]*\s*", normalized):
+            return True
+
+        # Explicit positive availability statements.
+        positive_patterns = (
+            r"\bavailable\b",
+            r"\bwe have\b",
+            r"\brooms?\s+available\b",
+            r"कोठा\s*उपलब्ध",
+            r"कोठा\s*खाली",
+            r"खाली\s*(?:छ|छन्)",
+            r"कोठा\s*छ",
+        )
+
+        if any(re.search(pattern, normalized) for pattern in positive_patterns):
+            return True
+
+        return None
+
     def extract_price(self, text):
         """Extract numeric prices and recognized currencies independently."""
 
@@ -314,7 +355,7 @@ class HotelResponseProcessor:
             return result
 
         if question_key == "availability":
-            availability = self.detect_answer(text)
+            availability = self.detect_availability_answer(text)
 
             result["availability"] = availability
             result["available_rooms"] = self.extract_available_rooms(text)

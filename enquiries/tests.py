@@ -2537,6 +2537,63 @@ class HotelResponseProcessorTests(SimpleTestCase):
         self.assertIsNone(result["availability"])
         self.assertEqual(result["response_status"], "unknown")
 
+
+        
+    def test_rejects_unrelated_nepali_sentence_as_availability(self):
+        result = self.processor.process_response(
+            "availability",
+            "नमस्कार मलाई पोखरा को लागी एवडा राम्बरो होटेल चाहिएको छा "
+            "होटेल दुई जिन को लागी मौ बुक गर्न चाहान्छू "
+            "रोटल माँची उचित बेवस्ता छे हुनु परने हुँछा धन्यवाद"
+        )
+
+        self.assertIsNone(result["availability"])
+        self.assertIsNone(result["available_rooms"])
+        self.assertEqual(result["response_status"], "unclear")
+
+
+    def test_accepts_nepali_room_availability(self):
+        result = self.processor.process_response(
+            "availability",
+            "कोठा उपलब्ध छन्।"
+        )
+
+        self.assertIs(result["availability"], True)
+        self.assertEqual(result["response_status"], "complete")
+
+
+    def test_accepts_nepali_room_count_and_availability(self):
+        result = self.processor.process_response(
+            "availability",
+            "अहिले दुईवटा कोठा खाली छन्।"
+        )
+
+        self.assertIs(result["availability"], True)
+        self.assertEqual(result["available_rooms"], 2)
+        self.assertEqual(result["response_status"], "complete")
+
+
+    def test_accepts_nepali_negative_availability(self):
+        result = self.processor.process_response(
+            "availability",
+            "कोठा उपलब्ध छैन।"
+        )
+
+        self.assertIs(result["availability"], False)
+        self.assertEqual(result["response_status"], "complete")
+
+
+    def test_single_room_availability_requires_room_count(self):
+        result = self.processor.process_response(
+            "availability",
+            "कोठा छ।"
+        )
+
+        self.assertIs(result["availability"], True)
+        self.assertIsNone(result["available_rooms"])
+        self.assertEqual(result["response_status"], "complete")
+
+
 class HotelCallingWorkflowTests(SimpleTestCase):
 
     def test_workflow_processes_english_availability_response(self):
