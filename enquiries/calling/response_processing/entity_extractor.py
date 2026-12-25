@@ -36,6 +36,7 @@ class HotelEntityExtractor:
         "five": 5,
     }
 
+    
     def extract_available_rooms(self, text):
         """Extract a room count from Nepali or English text."""
 
@@ -43,6 +44,12 @@ class HotelEntityExtractor:
             return None
 
         normalized = " ".join(text.casefold().split())
+
+        # Support a standalone number when answering the room-count
+        # clarification, e.g. "2" or "२".
+        if re.fullmatch(r"\d+", normalized):
+            count = int(normalized)
+            return count if count > 0 else None
 
         # Numeric room counts: 2 rooms, २ कोठा, 2 वटा कोठा.
         numeric_pattern = (
@@ -75,6 +82,7 @@ class HotelEntityExtractor:
 
         return None
 
+
     def extract_price(self, text):
         """Extract price amount and currency."""
 
@@ -100,29 +108,46 @@ class HotelEntityExtractor:
         elif re.search(r"\binr\b|₹", normalized):
             currency = "INR"
 
-        match = re.search(
-            r"(?<!\d)(\d[\d,]*(?:\.\d+)?)",
+        # A standalone number can be a direct answer to a price question.
+        standalone_number = re.fullmatch(
+            r"\d[\d,]*(?:\.\d+)?",
+            normalized,
+        )
+
+        # Require price-related context when numbers appear in a sentence.
+        price_context = re.search(
+            r"\b(price|cost|costs|rate|rates|night|nightly|per)\b"
+            r"|रु|रुपैयाँ|रूपैयाँ|सय",
             normalized,
         )
 
         amount = None
 
-        if match:
-            amount = match.group(1).replace(",", "")
+        if standalone_number or currency or price_context:
+            match = re.search(
+                r"(?<!\d)(\d[\d,]*(?:\.\d+)?)",
+                normalized,
+            )
 
-        # Handle expressions such as 25 सय.
-        multiplier_match = re.search(
-            r"(\d+)\s*सय",
-            normalized,
-        )
+            if match:
+                amount = match.group(1).replace(",", "")
 
-        if multiplier_match:
-            amount = str(int(multiplier_match.group(1)) * 100)
+            # Handle expressions such as 25 सय.
+            multiplier_match = re.search(
+                r"(\d+)\s*सय",
+                normalized,
+            )
+
+            if multiplier_match:
+                amount = str(
+                    int(multiplier_match.group(1)) * 100
+                )
 
         return {
             "quoted_price_per_room_per_night": amount,
             "currency": currency,
         }
+
 
     def _parse_time(self, match):
         """Convert a matched time to HH:MM."""

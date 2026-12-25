@@ -64,18 +64,13 @@ class HotelResponseValidator:
         if availability is False or intent == "negative":
             return "complete"
 
-        # A positive answer requires the number of rooms.
+        # A clear positive answer confirms availability.
+        # The conversation controller separately requests the count.
         if availability is True or intent == "positive":
-            if (
-                isinstance(available_rooms, int)
-                and not isinstance(available_rooms, bool)
-                and available_rooms > 0
-            ):
-                return "complete"
-
-            return "partial"
+            return "complete"
 
         return "unclear"
+
 
     def _validate_price(self, data):
         amount = data.get("quoted_price_per_room_per_night")

@@ -141,8 +141,12 @@ class HotelConversationController:
         if question_key == "breakfast":
             return answer.get("breakfast_included") is not None
 
+      
         if question_key == "airport_pickup":
-            return answer.get("airport_pickup") is not None
+            return (
+                answer.get("airport_pickup_available") is not None
+                or answer.get("airport_pickup") is not None
+    )
 
         if question_key == "check_in_out":
             return (

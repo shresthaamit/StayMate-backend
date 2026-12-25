@@ -4,7 +4,11 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APITestCase
+from unittest.mock import patch
+
 from .services import resolve_hotel_contact
+from .models import TravellerRequirement, HotelMatch, HotelCall
+
 from hotels.models import (
     Organisation,
     Membership,
@@ -13,23 +17,36 @@ from hotels.models import (
     RoomType,
     RoomAvailability,
 )
+
 from enquiries.calling.conversation import HotelConversationEngine
 from enquiries.calling.controller import HotelConversationController
-from .models import TravellerRequirement, HotelMatch, HotelCall
-from enquiries.calling.response_processor import HotelResponseProcessor
+
+from enquiries.calling.response_processing.processor import (
+    HotelResponseProcessor as ModularHotelResponseProcessor,
+)
+from enquiries.calling.response_processing.normalizer import HotelTextNormalizer
+from enquiries.calling.response_processing.intent_classifier import (
+    HotelIntentClassifier,
+)
+from enquiries.calling.response_processing.entity_extractor import (
+    HotelEntityExtractor,
+)
+from enquiries.calling.response_processing.response_validator import (
+    HotelResponseValidator,
+)
+
 from enquiries.calling.workflow import (
     process_and_store_hotel_response,
     process_hotel_response,
 )
-from unittest.mock import patch
 
 from enquiries.calling.voice_sessions import (
     verify_voice_session_token,
     create_voice_session_token,
     VoiceSessionTokenError,
 )
-User = get_user_model()
 
+User = get_user_model()
 
 class HotelMatchAPITests(APITestCase):
 
@@ -2276,77 +2293,224 @@ class TravellerResultsAPITests(APITestCase):
 class HotelResponseProcessorTests(SimpleTestCase):
 
     def setUp(self):
-        self.processor = HotelResponseProcessor()
+        self.processor = ModularHotelResponseProcessor()
+        self.normalizer = HotelTextNormalizer()
+        self.intent_classifier = HotelIntentClassifier()
+        self.entity_extractor = HotelEntityExtractor()
+        self.validator = HotelResponseValidator()
 
-    # Answer detection
+    # --------------------------------------------------
+    # Intent classification
+    # --------------------------------------------------
+
+    def test_detects_english_positive_answer(self):
+        text = "Yes, we have rooms available."
+
+        self.assertEqual(
+            self.intent_classifier.classify(
+                self.normalizer.normalize(text)
+            ),
+            "positive",
+        )
+
+    def test_detects_english_negative_answer(self):
+        text = "No, rooms are not available."
+
+        self.assertEqual(
+            self.intent_classifier.classify(
+                self.normalizer.normalize(text)
+            ),
+            "negative",
+        )
+
+    def test_detects_nepali_positive_answer(self):
+        text = "कोठा उपलब्ध छन्।"
+
+        self.assertEqual(
+            self.intent_classifier.classify(
+                self.normalizer.normalize_availability(text)
+            ),
+            "positive",
+        )
+
+    def test_detects_nepali_negative_answer(self):
+        text = "कोठा उपलब्ध छैन।"
+
+        self.assertEqual(
+            self.intent_classifier.classify(
+                self.normalizer.normalize_availability(text)
+            ),
+            "negative",
+        )
+
+    def test_nepali_standalone_positive_answer(self):
+        text = "कोठा छ।"
+
+        self.assertEqual(
+            self.intent_classifier.classify(
+                self.normalizer.normalize_availability(text)
+            ),
+            "positive",
+        )
+
+    def test_unknown_answer_is_uncertain(self):
+        text = "I am not sure."
+
+        self.assertEqual(
+            self.intent_classifier.classify(
+                self.normalizer.normalize(text)
+            ),
+            "uncertain",
+        )
+
+    def test_unrelated_word_does_not_count_as_negative_answer(self):
+        text = "The room is normal."
+
+        self.assertEqual(
+            self.intent_classifier.classify(
+                self.normalizer.normalize(text)
+            ),
+            "unclear",
+        )
+
+    # --------------------------------------------------
+    # Currency extraction
+    # --------------------------------------------------
 
     def test_extracts_currency_without_price(self):
-        result = self.processor.extract_price("NPR.")
+        result = self.entity_extractor.extract_price("NPR.")
 
         self.assertIsNone(
             result["quoted_price_per_room_per_night"]
         )
         self.assertEqual(result["currency"], "NPR")
 
+    # --------------------------------------------------
+    # Room count extraction
+    # --------------------------------------------------
 
     def test_extracts_standalone_room_count(self):
-        result = self.processor.extract_available_rooms("2")
+        text = self.normalizer.normalize("2")
+
+        result = self.entity_extractor.extract_available_rooms(text)
 
         self.assertEqual(result, 2)
-
 
     def test_extracts_standalone_nepali_digit_room_count(self):
-        result = self.processor.extract_available_rooms("२")
+        text = self.normalizer.normalize("२")
+
+        result = self.entity_extractor.extract_available_rooms(text)
 
         self.assertEqual(result, 2)
 
-    def test_detects_english_positive_answer(self):
-        self.assertIs(
-            self.processor.detect_answer("Yes, we have rooms available."),
-            True
+    def test_extracts_room_count_from_english_response(self):
+        text = self.normalizer.normalize("We have 3 rooms.")
+
+        result = self.entity_extractor.extract_available_rooms(text)
+
+        self.assertEqual(result, 3)
+
+    def test_extracts_room_count_from_nepali_digits(self):
+        text = self.normalizer.normalize_availability(
+            "२ वटा कोठा उपलब्ध छन्।"
         )
 
-    def test_detects_english_negative_answer(self):
-        self.assertIs(
-            self.processor.detect_answer("No, rooms are not available."),
-            False
+        result = self.entity_extractor.extract_available_rooms(text)
+
+        self.assertEqual(result, 2)
+
+    # --------------------------------------------------
+    # Price extraction
+    # --------------------------------------------------
+
+    def test_extracts_npr_price(self):
+        text = self.normalizer.normalize(
+            "The price is NPR 2,500 per night."
         )
 
-    def test_detects_nepali_positive_answer(self):
-        self.assertIs(
-            self.processor.detect_answer("कोठा उपलब्ध छन्।"),
-            True
+        result = self.entity_extractor.extract_price(text)
+
+        self.assertEqual(
+            result["quoted_price_per_room_per_night"],
+            "2500",
+        )
+        self.assertEqual(result["currency"], "NPR")
+
+    def test_extracts_price_with_nepali_digits(self):
+        text = self.normalizer.normalize(
+            "प्रति रात रु २,५०० पर्छ।"
         )
 
-    def test_detects_nepali_negative_answer(self):
-        self.assertIs(
-            self.processor.detect_answer("कोठा उपलब्ध छैन।"),
-            False
+        result = self.entity_extractor.extract_price(text)
+
+        self.assertEqual(
+            result["quoted_price_per_room_per_night"],
+            "2500",
+        )
+        self.assertEqual(result["currency"], "NPR")
+
+    def test_extracts_usd_currency(self):
+        text = self.normalizer.normalize(
+            "The room costs USD 80."
         )
 
-    def test_nepali_standalone_positive_answer(self):
-        self.assertIs(
-            self.processor.detect_answer("कोठा छ।"),
-            True
+        result = self.entity_extractor.extract_price(text)
+
+        self.assertEqual(
+            result["quoted_price_per_room_per_night"],
+            "80",
         )
+        self.assertEqual(result["currency"], "USD")
+
+    def test_returns_none_when_price_is_missing(self):
+        text = self.normalizer.normalize(
+            "Please contact reception."
+        )
+
+        result = self.entity_extractor.extract_price(text)
+
+        self.assertIsNone(
+            result["quoted_price_per_room_per_night"]
+        )
+        self.assertIsNone(result["currency"])
+
+    # --------------------------------------------------
+    # Time extraction
+    # --------------------------------------------------
+
+    def test_extracts_times_with_am_pm(self):
+        text = self.normalizer.normalize(
+            "Check-in is at 2 PM and check-out is at 11 AM."
+        )
+
+        result = self.entity_extractor.extract_times(text)
+
+        self.assertEqual(result["check_in_time"], "14:00")
+        self.assertEqual(result["check_out_time"], "11:00")
 
     def test_unrelated_numbers_are_not_extracted_as_times(self):
-        result = self.processor.extract_times(
+        text = self.normalizer.normalize(
             "We have 2 rooms and 3 guests."
         )
+
+        result = self.entity_extractor.extract_times(text)
 
         self.assertIsNone(result["check_in_time"])
         self.assertIsNone(result["check_out_time"])
 
+    # --------------------------------------------------
+    # Modular response pipeline
+    # --------------------------------------------------
+
     def test_price_without_currency_is_partial(self):
         result = self.processor.process_response(
             "price",
-            "The price is 2500 per night."
+            "The price is 2500 per night.",
         )
 
         self.assertEqual(
             result["quoted_price_per_room_per_night"],
-            "2500"
+            "2500",
         )
         self.assertIsNone(result["currency"])
         self.assertEqual(result["response_status"], "partial")
@@ -2354,191 +2518,31 @@ class HotelResponseProcessorTests(SimpleTestCase):
     def test_price_with_currency_is_complete(self):
         result = self.processor.process_response(
             "price",
-            "The price is NPR 2500 per night."
+            "The price is NPR 2500 per night.",
         )
 
         self.assertEqual(result["currency"], "NPR")
         self.assertEqual(result["response_status"], "complete")
 
-    def test_unknown_answer_returns_none(self):
-        self.assertIsNone(
-            self.processor.detect_answer("I am not sure.")
-        )
-
-    def test_unrelated_word_does_not_count_as_negative_answer(self):
-        self.assertIsNone(
-            self.processor.detect_answer("The room is normal.")
-        )
-
-    # Room count
-
-    def test_extracts_room_count_from_english_response(self):
-        self.assertEqual(
-            self.processor.extract_available_rooms("We have 3 rooms."),
-            3
-        )
-
-    def test_extracts_room_count_from_nepali_digits(self):
-        self.assertEqual(
-            self.processor.extract_available_rooms("२ वटा कोठा उपलब्ध छन्।"),
-            2
-        )
-
-    # Price extraction
-
-    def test_extracts_npr_price(self):
-        result = self.processor.extract_price("The price is NPR 2,500 per night.")
-
-        self.assertEqual(
-            result["quoted_price_per_room_per_night"],
-            "2500"
-        )
-        self.assertEqual(result["currency"], "NPR")
-
-    def test_extracts_price_with_nepali_digits(self):
-        result = self.processor.extract_price("प्रति रात रु २,५०० पर्छ।")
-
-        self.assertEqual(
-            result["quoted_price_per_room_per_night"],
-            "2500"
-        )
-        self.assertEqual(result["currency"], "NPR")
-
-    def test_extracts_usd_currency(self):
-        result = self.processor.extract_price("The room costs USD 80.")
-
-        self.assertEqual(
-            result["quoted_price_per_room_per_night"],
-            "80"
-        )
-        self.assertEqual(result["currency"], "USD")
-
-    def test_returns_none_when_price_is_missing(self):
-        result = self.processor.extract_price("Please contact reception.")
-
-        self.assertIsNone(
-            result["quoted_price_per_room_per_night"]
-        )
-        self.assertIsNone(result["currency"])
-
-    # Check-in and check-out times
-
-    def test_extracts_times_with_am_pm(self):
-        result = self.processor.extract_times(
-            "Check-in is at 2 PM and check-out is at 11 AM."
-        )
-
-        self.assertEqual(result["check_in_time"], "14:00")
-        self.assertEqual(result["check_out_time"], "11:00")
-
+    
     def test_extracts_24_hour_times(self):
-        result = self.processor.extract_times(
+        text = self.normalizer.normalize(
             "Check-in is 14:00 and check-out is 11:00."
         )
+        result = self.entity_extractor.extract_times(text)
 
         self.assertEqual(result["check_in_time"], "14:00")
         self.assertEqual(result["check_out_time"], "11:00")
 
     def test_extracts_times_written_with_nepali_digits(self):
-        result = self.processor.extract_times(
+        text = self.normalizer.normalize(
             "Check-in २:०० PM and check-out ११:०० AM"
         )
+        result = self.entity_extractor.extract_times(text)
 
         self.assertEqual(result["check_in_time"], "14:00")
         self.assertEqual(result["check_out_time"], "11:00")
 
-    # Structured response processing
-
-    def test_processes_positive_availability_response(self):
-        result = self.processor.process_response(
-            "availability",
-            "Yes, we have 2 rooms available."
-        )
-
-        self.assertEqual(result["response_status"], "complete")
-        self.assertIs(result["availability"], True)
-        self.assertEqual(result["available_rooms"], 2)
-
-    def test_processes_negative_breakfast_response(self):
-        result = self.processor.process_response(
-            "breakfast",
-            "No, breakfast is not included."
-        )
-
-        self.assertEqual(result["response_status"], "complete")
-        self.assertIs(result["breakfast_included"], False)
-
-    def test_processes_positive_airport_pickup_response(self):
-        result = self.processor.process_response(
-            "airport_pickup",
-            "Yes, we provide airport pickup."
-        )
-
-        self.assertEqual(result["response_status"], "complete")
-        self.assertIs(result["airport_pickup"], True)
-
-    def test_empty_response_is_unknown(self):
-        result = self.processor.process_response("price", "")
-
-        self.assertEqual(result["response_status"], "unknown")
-
-    def test_unclear_response_remains_unclear(self):
-        result = self.processor.process_response(
-            "breakfast",
-            "You can ask our manager."
-        )
-
-        self.assertEqual(result["response_status"], "unclear")
-
-    def test_unsupported_question_key_is_unknown(self):
-        result = self.processor.process_response(
-            "hotel_decoration",
-            "We have beautiful rooms."
-        )
-
-        self.assertEqual(result["response_status"], "unknown")
-    def test_extracts_room_count_from_nepali_number_words(self):
-        result = self.processor.process_response(
-            "availability",
-            "अहिले दुईवटा कोठा खाली छन्।"
-        )
-
-        self.assertEqual(result["available_rooms"], 2)
-        self.assertTrue(result["availability"])
-        self.assertEqual(result["response_status"], "complete")
-
-    def test_extracts_nepali_price_multiplier(self):
-        result = self.processor.process_response(
-            "price",
-            "एउटा कोठाको २५ सय रुपैयाँ पर्छ।"
-        )
-
-        self.assertEqual(
-            result["quoted_price_per_room_per_night"],
-            "2500"
-        )
-        self.assertEqual(result["currency"], "NPR")
-
-    def test_understands_mixed_language_breakfast_response(self):
-        result = self.processor.process_response(
-            "breakfast",
-            "Breakfast मिल्छ।"
-        )
-
-        self.assertTrue(result["breakfast_included"])
-        self.assertEqual(result["response_status"], "complete")
-
-    def test_recognises_indirect_nepali_unknown_response(self):
-        result = self.processor.process_response(
-            "availability",
-            "अहिले confirm गर्न सक्दैनौँ।"
-        )
-
-        self.assertIsNone(result["availability"])
-        self.assertEqual(result["response_status"], "unknown")
-
-
-        
     def test_rejects_unrelated_nepali_sentence_as_availability(self):
         result = self.processor.process_response(
             "availability",
@@ -2551,47 +2555,14 @@ class HotelResponseProcessorTests(SimpleTestCase):
         self.assertIsNone(result["available_rooms"])
         self.assertEqual(result["response_status"], "unclear")
 
-
-    def test_accepts_nepali_room_availability(self):
+    def test_processes_positive_airport_pickup_response(self):
         result = self.processor.process_response(
-            "availability",
-            "कोठा उपलब्ध छन्।"
+            "airport_pickup",
+            "Yes, we provide airport pickup."
         )
 
-        self.assertIs(result["availability"], True)
         self.assertEqual(result["response_status"], "complete")
-
-
-    def test_accepts_nepali_room_count_and_availability(self):
-        result = self.processor.process_response(
-            "availability",
-            "अहिले दुईवटा कोठा खाली छन्।"
-        )
-
-        self.assertIs(result["availability"], True)
-        self.assertEqual(result["available_rooms"], 2)
-        self.assertEqual(result["response_status"], "complete")
-
-
-    def test_accepts_nepali_negative_availability(self):
-        result = self.processor.process_response(
-            "availability",
-            "कोठा उपलब्ध छैन।"
-        )
-
-        self.assertIs(result["availability"], False)
-        self.assertEqual(result["response_status"], "complete")
-
-
-    def test_single_room_availability_requires_room_count(self):
-        result = self.processor.process_response(
-            "availability",
-            "कोठा छ।"
-        )
-
-        self.assertIs(result["availability"], True)
-        self.assertIsNone(result["available_rooms"])
-        self.assertEqual(result["response_status"], "complete")
+        self.assertIs(result["airport_pickup_available"], True)
 
 
 class HotelCallingWorkflowTests(SimpleTestCase):
@@ -2623,3 +2594,259 @@ class HotelCallingWorkflowTests(SimpleTestCase):
 
         self.assertEqual(result["response_status"], "unknown")
         self.assertIsNone(result.get("airport_pickup"))
+
+
+
+class ModularHotelResponseProcessorTests(SimpleTestCase):
+
+    def setUp(self):
+        self.processor = ModularHotelResponseProcessor()
+
+    def test_processes_positive_availability(self):
+        result = self.processor.process_response(
+            "availability",
+            "Yes, we have 2 rooms available."
+        )
+
+        self.assertTrue(result["availability"])
+        self.assertEqual(result["available_rooms"], 2)
+        self.assertEqual(result["response_status"], "complete")
+
+    def test_processes_negative_availability(self):
+        result = self.processor.process_response(
+            "availability",
+            "No, rooms are not available."
+        )
+
+        self.assertIs(result["availability"], False)
+        self.assertEqual(result["response_status"], "complete")
+
+    def test_processes_nepali_availability(self):
+        result = self.processor.process_response(
+            "availability",
+            "अहिले दुईवटा कोठा खाली छन्।"
+        )
+
+        self.assertIs(result["availability"], True)
+        self.assertEqual(result["available_rooms"], 2)
+        self.assertEqual(result["response_status"], "complete")
+
+    def test_processes_nepali_negative_availability(self):
+        result = self.processor.process_response(
+            "availability",
+            "कोठा उपलब्ध छैन।"
+        )
+
+        self.assertIs(result["availability"], False)
+        self.assertEqual(result["response_status"], "complete")
+
+    def test_processes_price_with_currency(self):
+        result = self.processor.process_response(
+            "price",
+            "The price is NPR 2500 per night."
+        )
+
+        self.assertEqual(
+            result["quoted_price_per_room_per_night"],
+            "2500"
+        )
+        self.assertEqual(result["currency"], "NPR")
+        self.assertEqual(result["response_status"], "complete")
+
+    def test_processes_nepali_price_multiplier(self):
+        result = self.processor.process_response(
+            "price",
+            "एउटा कोठाको २५ सय रुपैयाँ पर्छ।"
+        )
+
+        self.assertEqual(
+            result["quoted_price_per_room_per_night"],
+            "2500"
+        )
+        self.assertEqual(result["currency"], "NPR")
+        self.assertEqual(result["response_status"], "complete")
+
+    def test_processes_breakfast_positive(self):
+        result = self.processor.process_response(
+            "breakfast",
+            "Breakfast मिल्छ।"
+        )
+
+        self.assertIs(result["breakfast_included"], True)
+        self.assertEqual(result["response_status"], "complete")
+
+    def test_processes_breakfast_negative(self):
+        result = self.processor.process_response(
+            "breakfast",
+            "No, breakfast is not included."
+        )
+
+        self.assertIs(result["breakfast_included"], False)
+        self.assertEqual(result["response_status"], "complete")
+
+    def test_processes_airport_pickup(self):
+        result = self.processor.process_response(
+            "airport_pickup",
+            "Yes, we provide airport pickup."
+        )
+
+        self.assertIs(
+            result["airport_pickup_available"],
+            True
+        )
+        self.assertEqual(result["response_status"], "complete")
+
+    def test_processes_check_in_and_check_out(self):
+        result = self.processor.process_response(
+            "check_in_out",
+            "Check-in is at 2 PM and check-out is at 11 AM."
+        )
+
+        self.assertEqual(result["check_in_time"], "14:00")
+        self.assertEqual(result["check_out_time"], "11:00")
+        self.assertEqual(result["response_status"], "complete")
+
+    def test_recognises_uncertain_nepali_response(self):
+        result = self.processor.process_response(
+            "availability",
+            "अहिले confirm गर्न सक्दैनौँ।"
+        )
+
+        self.assertIsNone(result["availability"])
+        self.assertEqual(result["response_status"], "unknown")
+
+    def test_empty_response_is_unknown(self):
+        result = self.processor.process_response("price", "")
+
+        self.assertEqual(result["response_status"], "unknown")
+
+    def test_unclear_response_remains_unclear(self):
+        result = self.processor.process_response(
+            "breakfast",
+            "You can ask our manager."
+        )
+
+        self.assertEqual(result["response_status"], "unclear")
+
+    def test_unsupported_question_is_unknown(self):
+        result = self.processor.process_response(
+            "hotel_decoration",
+            "We have beautiful rooms."
+        )
+
+        self.assertEqual(result["response_status"], "unknown")
+
+    
+    def test_extracts_nepali_digit_room_count(self):
+        result = self.processor.process_response(
+            "availability",
+            "२ वटा कोठा उपलब्ध छन्।"
+        )
+
+        self.assertEqual(result["available_rooms"], 2)
+        self.assertIs(result["availability"], True)
+
+    def test_extracts_room_count_without_confusing_guest_count(self):
+        result = self.processor.process_response(
+            "availability",
+            "We have 2 rooms for 3 guests."
+        )
+
+        self.assertEqual(result["available_rooms"], 2)
+
+    def test_processes_mixed_language_negative_breakfast(self):
+        result = self.processor.process_response(
+            "breakfast",
+            "Breakfast मिल्दैन।"
+        )
+
+        self.assertIs(result["breakfast_included"], False)
+        self.assertEqual(result["response_status"], "complete")
+
+    def test_price_without_currency_is_partial(self):
+        result = self.processor.process_response(
+            "price",
+            "The price is 2500 per night."
+        )
+
+        self.assertEqual(
+            result["quoted_price_per_room_per_night"],
+            "2500"
+        )
+        self.assertIsNone(result["currency"])
+        self.assertEqual(result["response_status"], "partial")
+
+    def test_rejects_invalid_check_in_time(self):
+        result = self.processor.process_response(
+            "check_in_out",
+            "Check-in is at 25 PM."
+        )
+
+        self.assertIsNone(result["check_in_time"])
+
+    def test_negative_intent_takes_priority_over_positive_intent(self):
+        result = self.processor.process_response(
+            "availability",
+            "Yes, rooms are not available."
+        )
+
+        self.assertIs(result["availability"], False)
+
+    def test_does_not_extract_price_from_unrelated_numbers(self):
+        result = self.processor.process_response(
+            "price",
+            "We have 2 rooms for 3 guests."
+        )
+
+        self.assertIsNone(
+            result["quoted_price_per_room_per_night"]
+        )
+
+
+    def test_might_have_rooms_is_uncertain(self):
+        result = self.processor.process_response(
+            "availability",
+            "We might have rooms."
+        )
+        self.assertIsNone(result["availability"])
+        self.assertEqual(result["response_status"], "unknown")
+
+    def test_let_me_check_is_uncertain(self):
+        result = self.processor.process_response(
+            "availability",
+            "Let me check with reception."
+        )
+        self.assertIsNone(result["availability"])
+        self.assertEqual(result["response_status"], "unknown")
+
+    def test_may_be_available_tomorrow_is_uncertain(self):
+        result = self.processor.process_response(
+            "availability",
+            "Rooms may be available tomorrow."
+        )
+        self.assertIsNone(result["availability"])
+        self.assertEqual(result["response_status"], "unknown")
+
+    def test_should_have_rooms_is_uncertain(self):
+        result = self.processor.process_response(
+            "availability",
+            "We should have rooms."
+        )
+        self.assertIsNone(result["availability"])
+        self.assertEqual(result["response_status"], "unknown")
+
+    def test_fully_booked_is_negative(self):
+        result = self.processor.process_response(
+            "availability",
+            "Sorry, we are fully booked."
+        )
+        self.assertIs(result["availability"], False)
+        self.assertEqual(result["response_status"], "complete")
+
+    def test_nepali_uncertain_availability(self):
+        result = self.processor.process_response(
+            "availability",
+            "सायद कोठा खाली हुन सक्छ।"
+        )
+        self.assertIsNone(result["availability"])
+        self.assertEqual(result["response_status"], "unknown")

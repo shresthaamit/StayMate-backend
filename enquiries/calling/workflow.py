@@ -5,7 +5,9 @@ from django.utils import timezone
 from enquiries.models import HotelCall
 
 from .providers import get_call_provider
-from .response_processor import HotelResponseProcessor
+from enquiries.calling.response_processing.processor import (
+    HotelResponseProcessor,
+)
 
 
 def execute_hotel_call(call):
@@ -27,7 +29,6 @@ def process_hotel_response(question_key, response_text):
         text=response_text,
     )
 
-@transaction.atomic
 
 @transaction.atomic
 def process_and_store_hotel_response(
@@ -117,13 +118,19 @@ def process_and_store_hotel_response(
         availability = merged_answer.get("availability")
         available_rooms = merged_answer.get("available_rooms")
 
-        if availability is not None:
+        if availability is False:
             response_status = "complete"
-        elif available_rooms is not None:
+
+        elif availability is True and available_rooms is not None:
+            response_status = "complete"
+
+        elif availability is True or available_rooms is not None:
             response_status = "partial"
+
         else:
             response_status = processed_result.get(
-                "response_status", "unknown"
+                "response_status",
+                "unknown",
             )
 
     elif question_key == "price":
@@ -143,10 +150,10 @@ def process_and_store_hotel_response(
 
     elif question_key in ("breakfast", "airport_pickup"):
         field = (
-            "breakfast_included"
-            if question_key == "breakfast"
-            else "airport_pickup"
-        )
+        "breakfast_included"
+        if question_key == "breakfast"
+        else "airport_pickup_available"
+    )
 
         response_status = (
             "complete"
