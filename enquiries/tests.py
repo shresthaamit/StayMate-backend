@@ -600,6 +600,97 @@ class HotelCallAPITests(APITestCase):
         self.assertIsNotNone(call.started_at)
         self.assertGreater(len(call.transcript), 0)
 
+    
+    def test_start_conversation_clears_stale_answers_and_resets_progress(self):
+        call_id = self.create_call()
+
+        call = HotelCall.objects.get(pk=call_id)
+
+        call.response_data = {
+            "answers": {
+                "availability": {
+                    "availability": True,
+                    "available_rooms": 3,
+                },
+                "price": {
+                    "quoted_price_per_room_per_night": "2500",
+                    "currency": "NPR",
+                },
+            },
+            "answer_status": {
+                "availability": "complete",
+                "price": "complete",
+            },
+            "availability": True,
+            "available_rooms": 3,
+            "quoted_price_per_room_per_night": "2500",
+            "currency": "NPR",
+            "other_metadata": "preserve me",
+        }
+
+        call.transcript = [
+            {
+                "role": "hotel",
+                "message": "Old hotel response",
+                "timestamp": "2026-12-24T10:00:00+00:00",
+            }
+        ]
+
+        call.save(update_fields=["response_data", "transcript"])
+
+        response = self.client.post(
+            f"/api/enquiries/calls/{call_id}/conversation/start/",
+            {},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        call.refresh_from_db()
+
+        self.assertEqual(call.status, HotelCall.Status.IN_PROGRESS)
+
+        self.assertEqual(
+            call.response_data["answers"],
+            {},
+        )
+
+        self.assertEqual(
+            call.response_data["answer_status"],
+            {},
+        )
+
+        self.assertNotIn("availability", call.response_data)
+        self.assertNotIn("available_rooms", call.response_data)
+        self.assertNotIn(
+            "quoted_price_per_room_per_night",
+            call.response_data,
+        )
+
+        self.assertEqual(
+            call.response_data["other_metadata"],
+            "preserve me",
+        )
+
+        self.assertEqual(
+            call.response_data["conversation"]["current_question"],
+            "availability",
+        )
+
+        self.assertEqual(
+            call.response_data["conversation"]["completed_questions"],
+            [],
+        )
+
+        self.assertFalse(call.response_data["conversation"]["completed"])
+
+        self.assertNotIn(
+            "Old hotel response",
+            [item["message"] for item in call.transcript],
+        )
+
+
+
     def test_api_cannot_start_conversation_twice(self):
         call_id = self.create_call()
 

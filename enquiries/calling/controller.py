@@ -64,8 +64,31 @@ class HotelConversationController:
                 "Only queued calls can start a conversation."
             )
 
+       
         response_data = self._get_response_data(call)
-        transcript = self._get_transcript(call)
+
+        # Remove answers and extracted data from any previous conversation.
+        answer_fields = {
+            "availability",
+            "available_rooms",
+            "intent",
+            "quoted_price_per_room_per_night",
+            "currency",
+            "breakfast_included",
+            "airport_pickup_available",
+            "airport_pickup",
+            "check_in_time",
+            "check_out_time",
+        }
+
+        for field in answer_fields:
+            response_data.pop(field, None)
+
+        response_data["answers"] = {}
+        response_data["answer_status"] = {}
+
+        # A new conversation must start with a fresh transcript.
+        transcript = []
 
         progress = {
             "current_question": "availability",
@@ -73,7 +96,7 @@ class HotelConversationController:
             "completed_questions": [],
             "unresolved_questions": [],
             "clarification_attempts": {},
-        }
+                }
 
         # Introduction and dates are statements, not questions.
         for key in ("introduction", "dates_and_guests"):
@@ -97,6 +120,7 @@ class HotelConversationController:
         call.transcript = transcript
         call.status = HotelCall.Status.IN_PROGRESS
         call.started_at = timezone.now()
+        call.completed_at = None
 
         call.save(
             update_fields=[
@@ -104,6 +128,7 @@ class HotelConversationController:
                 "transcript",
                 "status",
                 "started_at",
+                 "completed_at",
                 "updated_at",
             ]
         )
