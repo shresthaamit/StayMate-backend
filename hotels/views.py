@@ -4,10 +4,19 @@ from django.db.models import Prefetch
 from django.utils import timezone
 from .serializers import (
     HotelListSerializer,
-    HotelDetailSerializer,HotelCreateSerializer,HotelUpdateSerializer,
+    HotelDetailSerializer,
+    HotelCreateSerializer,
+    HotelUpdateSerializer,
+    RoomAvailabilitySerializer,
 )
-from .models import Hotel, RoomType, Membership
-from .permissions import IsActiveOrganisationMember,IsOrganisationOwnerOrAdmin
+from django.shortcuts import get_object_or_404
+from .models import Hotel, RoomType, RoomAvailability, Membership
+from .permissions import (
+    IsActiveOrganisationMember,
+    IsOrganisationOwnerOrAdmin,
+    IsHotelManagerOrAbove,
+    CanManageRoomAvailability,
+)
 import math
 from rest_framework.pagination import PageNumberPagination
 from decimal import Decimal, InvalidOperation
@@ -770,6 +779,112 @@ class DestinationHotelListView(APIView):
                 "map_markers": map_markers,
             }
         )
+
+# ==========================================================
+# ROOM AVAILABILITY LIST AND CREATE
+# GET / POST
+# ==========================================================
+
+class RoomAvailabilityListCreateView(generics.ListCreateAPIView):
+
+    serializer_class = RoomAvailabilitySerializer
+
+    def get_permissions(self):
+        if self.request.method == "POST":
+            return [CanManageRoomAvailability()]
+
+        return [IsActiveOrganisationMember()]
+
+    def get_active_organisation_ids(self):
+        return Membership.objects.filter(
+            user=self.request.user,
+            is_active=True,
+            organisation__status="active",
+        ).values_list(
+            "organisation_id",
+            flat=True,
+        )
+
+    def get_room_type(self):
+        return get_object_or_404(
+            RoomType.objects.filter(
+                hotel__organisation_id__in=self.get_active_organisation_ids(),
+                hotel__organisation__status="active",
+                hotel__is_deleted=False,
+            ),
+            pk=self.kwargs["room_type_id"],
+            hotel_id=self.kwargs["hotel_id"],
+        )
+
+    def get_queryset(self):
+        return RoomAvailability.objects.filter(
+            room_type_id=self.kwargs["room_type_id"],
+            room_type__hotel_id=self.kwargs["hotel_id"],
+            room_type__hotel__organisation_id__in=self.get_active_organisation_ids(),
+            room_type__hotel__organisation__status="active",
+            room_type__hotel__is_deleted=False,
+        ).select_related(
+            "room_type",
+            "room_type__hotel",
+            "room_type__hotel__organisation",
+        ).order_by(
+            "date"
+        )
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+
+        if self.request.method == "POST":
+            context["room_type"] = self.get_room_type()
+
+        return context
+
+    def perform_create(self, serializer):
+        serializer.save(
+            room_type=self.get_room_type()
+        )
+
+
+# ==========================================================
+# ROOM AVAILABILITY DETAIL
+# GET / PATCH / DELETE
+# ==========================================================
+
+class RoomAvailabilityDetailView(generics.RetrieveUpdateDestroyAPIView):
+
+    serializer_class = RoomAvailabilitySerializer
+
+    def get_permissions(self):
+
+        if self.request.method in ["PATCH", "PUT"]:
+            return [CanManageRoomAvailability()]
+
+        if self.request.method == "DELETE":
+            return [IsHotelManagerOrAbove()]
+
+        return [IsActiveOrganisationMember()]
+
+    def get_queryset(self):
+
+        active_organisations = Membership.objects.filter(
+            user=self.request.user,
+            is_active=True,
+            organisation__status="active",
+        ).values_list(
+            "organisation_id",
+            flat=True,
+        )
+
+        return RoomAvailability.objects.filter(
+            room_type__hotel__organisation_id__in=active_organisations,
+            room_type__hotel__organisation__status="active",
+            room_type__hotel__is_deleted=False,
+        ).select_related(
+            "room_type",
+            "room_type__hotel",
+            "room_type__hotel__organisation",
+        )
+
 class HotelResultsPagination(PageNumberPagination):
     page_size = 10
     page_size_query_param = "page_size"

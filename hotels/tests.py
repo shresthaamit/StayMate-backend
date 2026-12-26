@@ -1,8 +1,19 @@
+
 from decimal import Decimal
 from django.test import TestCase
 from rest_framework.test import APIClient
+from datetime import date
+from django.contrib.auth.models import User
 
-from .models import Organisation, Hotel, HotelFacility,Facility
+from .models import (
+    Organisation,
+    Hotel,
+    HotelFacility,
+    Facility,
+    Membership,
+    RoomType,
+    RoomAvailability,
+)
 
 
 class NearbyHotelAPITests(TestCase):
@@ -945,3 +956,264 @@ class MapBoundsHotelAPITests(TestCase):
             response.data["results"][0]["id"],
             hotel.id,
         )
+
+
+
+class RoomAvailabilityManagementAPITests(TestCase):
+
+    def setUp(self):
+        self.client = APIClient()
+
+        self.organisation = Organisation.objects.create(
+            name="Availability Test Organisation",
+            status=Organisation.Status.ACTIVE,
+        )
+
+        self.user = User.objects.create_user(
+            username="availability_owner",
+            password="testpassword123",
+        )
+
+        self.membership = Membership.objects.create(
+            organisation=self.organisation,
+            user=self.user,
+            role=Membership.Role.OWNER,
+            is_active=True,
+        )
+
+        self.hotel = Hotel.objects.create(
+            organisation=self.organisation,
+            name="Availability Test Hotel",
+            country="Nepal",
+            province="Gandaki",
+            city="Pokhara",
+            area="Lakeside",
+            address="Test address, Pokhara",
+            contact_phone="+9779800000000",
+            is_verified=True,
+            status=Hotel.Status.ACTIVE,
+        )
+
+        self.room_type = RoomType.objects.create(
+            hotel=self.hotel,
+            name="Deluxe Double Room",
+            total_rooms=5,
+            base_price_per_night=Decimal("3000.00"),
+        )
+
+        self.list_url = (
+            f"/api/hotels/management/hotels/"
+            f"{self.hotel.id}/room-types/"
+            f"{self.room_type.id}/availability/"
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+    def set_role(self, role):
+        self.membership.role = role
+        self.membership.save(update_fields=["role"])
+
+    def create_availability(self, date_value=None):
+        return RoomAvailability.objects.create(
+            room_type=self.room_type,
+            date=date_value or date(2027, 1, 10),
+            available_rooms=3,
+            price_per_night=Decimal("3000.00"),
+            is_available=True,
+        )
+
+    # LIST AVAILABILITY
+
+    def test_owner_can_list_availability(self):
+        self.create_availability()
+
+        response = self.client.get(self.list_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+
+    # CREATE AVAILABILITY
+
+    def test_owner_can_create_availability(self):
+        response = self.client.post(
+            self.list_url,
+            {
+                "date": "2027-01-11",
+                "available_rooms": 3,
+                "price_per_night": "3000.00",
+                "is_available": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            RoomAvailability.objects.count(),
+            1,
+        )
+
+    def test_staff_cannot_create_availability(self):
+        self.set_role(Membership.Role.STAFF)
+
+        response = self.client.post(
+            self.list_url,
+            {
+                "date": "2027-01-11",
+                "available_rooms": 3,
+                "price_per_night": "3000.00",
+                "is_available": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_receptionist_can_create_availability(self):
+        self.set_role(Membership.Role.RECEPTIONIST)
+
+        response = self.client.post(
+            self.list_url,
+            {
+                "date": "2027-01-12",
+                "available_rooms": 2,
+                "price_per_night": "2800.00",
+                "is_available": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+
+    # VALIDATION
+
+    def test_rejects_available_rooms_above_total_rooms(self):
+        response = self.client.post(
+            self.list_url,
+            {
+                "date": "2027-01-13",
+                "available_rooms": 6,
+                "price_per_night": "3000.00",
+                "is_available": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("available_rooms", response.data)
+
+    def test_rejects_duplicate_room_availability_date(self):
+        self.create_availability()
+
+        response = self.client.post(
+            self.list_url,
+            {
+                "date": "2027-01-10",
+                "available_rooms": 2,
+                "price_per_night": "3000.00",
+                "is_available": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("date", response.data)
+
+    # UPDATE AVAILABILITY
+
+    def test_receptionist_can_update_availability(self):
+        availability = self.create_availability()
+
+        self.set_role(Membership.Role.RECEPTIONIST)
+
+        response = self.client.patch(
+            f"/api/hotels/management/availability/{availability.id}/",
+            {
+                "available_rooms": 2,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        availability.refresh_from_db()
+
+        self.assertEqual(availability.available_rooms, 2)
+
+    # DELETE AVAILABILITY
+
+    def test_receptionist_cannot_delete_availability(self):
+        availability = self.create_availability()
+
+        self.set_role(Membership.Role.RECEPTIONIST)
+
+        response = self.client.delete(
+            f"/api/hotels/management/availability/{availability.id}/"
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+        self.assertTrue(
+            RoomAvailability.objects.filter(
+                pk=availability.id
+            ).exists()
+        )
+
+    def test_manager_can_delete_availability(self):
+        availability = self.create_availability()
+
+        self.set_role(Membership.Role.MANAGER)
+
+        response = self.client.delete(
+            f"/api/hotels/management/availability/{availability.id}/"
+        )
+
+        self.assertEqual(response.status_code, 204)
+
+        self.assertFalse(
+            RoomAvailability.objects.filter(
+                pk=availability.id
+            ).exists()
+        )
+
+    # ORGANISATION ISOLATION
+
+    def test_cannot_access_another_organisations_availability(self):
+
+        other_organisation = Organisation.objects.create(
+            name="Another Organisation",
+            status=Organisation.Status.ACTIVE,
+        )
+
+        other_hotel = Hotel.objects.create(
+            organisation=other_organisation,
+            name="Another Hotel",
+            country="Nepal",
+            province="Gandaki",
+            city="Pokhara",
+            area="Lakeside",
+            address="Another test address",
+            contact_phone="+9779800000001",
+            is_verified=True,
+            status=Hotel.Status.ACTIVE,
+        )
+
+        other_room_type = RoomType.objects.create(
+            hotel=other_hotel,
+            name="Standard Room",
+            total_rooms=3,
+            base_price_per_night=Decimal("2000.00"),
+        )
+
+        other_availability = RoomAvailability.objects.create(
+            room_type=other_room_type,
+            date=date(2027, 1, 10),
+            available_rooms=2,
+            price_per_night=Decimal("2000.00"),
+        )
+
+        response = self.client.get(
+            f"/api/hotels/management/availability/"
+            f"{other_availability.id}/"
+        )
+
+        self.assertEqual(response.status_code, 404)

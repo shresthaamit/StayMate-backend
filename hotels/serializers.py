@@ -15,7 +15,24 @@ from .models import (
 # ==========================================================
 # FACILITY SERIALIZER
 # ==========================================================
+def validate_hotel_coordinates(attrs, instance=None):
+    latitude = attrs.get(
+        "latitude",
+        getattr(instance, "latitude", None)
+    )
 
+    longitude = attrs.get(
+        "longitude",
+        getattr(instance, "longitude", None)
+    )
+
+    if (latitude is None) != (longitude is None):
+        raise serializers.ValidationError({
+            "latitude": "Latitude and longitude must be provided together.",
+            "longitude": "Latitude and longitude must be provided together.",
+        })
+
+    return attrs
 class FacilitySerializer(serializers.ModelSerializer):
 
     class Meta:
@@ -80,6 +97,60 @@ class RoomAvailabilitySerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+        read_only_fields = [
+            "id",
+            "updated_at",
+        ]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+
+        instance = self.instance
+
+        room_type = (
+            instance.room_type
+            if instance else self.context.get("room_type")
+        )
+
+        available_rooms = attrs.get(
+            "available_rooms",
+            getattr(instance, "available_rooms", 0)
+        )
+
+        date_value = attrs.get(
+            "date",
+            getattr(instance, "date", None)
+        )
+
+        errors = {}
+
+        if room_type is None:
+            errors["room_type"] = (
+                "A valid room type is required."
+            )
+        else:
+            if available_rooms > room_type.total_rooms:
+                errors["available_rooms"] = (
+                    "Available rooms cannot exceed the total rooms."
+                )
+
+            if date_value is not None:
+                duplicate = RoomAvailability.objects.filter(
+                    room_type=room_type,
+                    date=date_value,
+                ).exclude(
+                    pk=instance.pk if instance else None
+                ).exists()
+
+                if duplicate:
+                    errors["date"] = (
+                        "Availability for this room type and date already exists."
+                    )
+
+        if errors:
+            raise serializers.ValidationError(errors)
+
+        return attrs
 
 # ==========================================================
 # ROOM TYPE SERIALIZER
@@ -116,7 +187,86 @@ class RoomTypeSerializer(serializers.ModelSerializer):
             "availability_records",
             "is_active",
         ]
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
 
+        instance = self.instance
+
+        max_occupancy = attrs.get(
+            "max_occupancy",
+            getattr(instance, "max_occupancy", None)
+        )
+
+        adult_capacity = attrs.get(
+            "adult_capacity",
+            getattr(instance, "adult_capacity", None)
+        )
+
+        base_price = attrs.get(
+            "base_price_per_night",
+            getattr(instance, "base_price_per_night", None)
+        )
+
+        min_price = attrs.get(
+            "min_price_per_night",
+            getattr(instance, "min_price_per_night", None)
+        )
+
+        max_price = attrs.get(
+            "max_price_per_night",
+            getattr(instance, "max_price_per_night", None)
+        )
+
+        errors = {}
+
+        if (
+            max_occupancy is not None
+            and adult_capacity is not None
+            and max_occupancy < adult_capacity
+        ):
+            errors["max_occupancy"] = (
+                "Maximum occupancy cannot be less than adult capacity."
+            )
+
+        if (
+            min_price is not None
+            and base_price is not None
+            and min_price > base_price
+        ):
+            errors["min_price_per_night"] = (
+                "Minimum price cannot exceed the base price."
+            )
+
+        if (
+            max_price is not None
+            and base_price is not None
+            and max_price < base_price
+        ):
+            errors["max_price_per_night"] = (
+                "Maximum price cannot be less than the base price."
+            )
+
+        included_services = attrs.get(
+            "included_services",
+            getattr(instance, "included_services", [])
+        )
+
+        if not isinstance(included_services, list):
+            errors["included_services"] = (
+                "Included services must be provided as a list."
+            )
+        elif any(
+            not isinstance(service, str) or not service.strip()
+            for service in included_services
+        ):
+            errors["included_services"] = (
+                "Each included service must be a non-empty string."
+            )
+
+        if errors:
+            raise serializers.ValidationError(errors)
+
+        return attrs
 
 # ==========================================================
 # HOTEL IMAGE SERIALIZER
@@ -317,6 +467,10 @@ class HotelCreateSerializer(serializers.ModelSerializer):
             organisation=organisation,
             **validated_data
         )
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+
+        return validate_hotel_coordinates(attrs)
 
 class HotelUpdateSerializer(serializers.ModelSerializer):
 
@@ -377,3 +531,10 @@ class HotelUpdateSerializer(serializers.ModelSerializer):
             })
 
         return super().to_internal_value(data)
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+
+        return validate_hotel_coordinates(
+            attrs,
+            instance=self.instance
+        )

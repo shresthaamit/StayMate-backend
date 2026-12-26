@@ -1,9 +1,18 @@
 from django.urls import path
 
 from .views import (
-    PublicHotelListView,PublicHotelDetailView,OrganisationHotelListView,
-    OrganisationHotelDetailView,HotelCreateView,HotelUpdateView,HotelDeleteView,NearbyHotelListView,
-    DestinationHotelListView,MapBoundsHotelListView
+    PublicHotelListView,
+    PublicHotelDetailView,
+    OrganisationHotelListView,
+    OrganisationHotelDetailView,
+    HotelCreateView,
+    HotelUpdateView,
+    HotelDeleteView,
+    NearbyHotelListView,
+    DestinationHotelListView,
+    MapBoundsHotelListView,
+    RoomAvailabilityListCreateView,
+    RoomAvailabilityDetailView,
 )
 
 urlpatterns = [
@@ -45,5 +54,16 @@ path(
     "map/",
     MapBoundsHotelListView.as_view(),
     name="map-hotel-search"
+),
+path(
+    "management/hotels/<int:hotel_id>/room-types/<int:room_type_id>/availability/",
+    RoomAvailabilityListCreateView.as_view(),
+    name="room-availability-list-create",
+),
+
+path(
+    "management/availability/<int:pk>/",
+    RoomAvailabilityDetailView.as_view(),
+    name="room-availability-detail",
 ),
 ]

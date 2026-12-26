@@ -97,3 +97,15 @@ class IsHotelOperationalMember(BaseOrganisationPermission):
         Membership.Role.RECEPTIONIST,
         Membership.Role.STAFF,
     ]
+class CanManageRoomAvailability(BaseOrganisationPermission):
+    """
+    Allows owners, admins, managers and receptionists
+    to create and update room availability.
+    """
+
+    allowed_roles = [
+        Membership.Role.OWNER,
+        Membership.Role.ADMIN,
+        Membership.Role.MANAGER,
+        Membership.Role.RECEPTIONIST,
+    ]
