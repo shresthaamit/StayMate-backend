@@ -74,7 +74,7 @@ class HotelResponseProcessor:
         validation_intent = intent
 
         # Step 4: Extract information based on the question.
-        
+
         if question_key == "availability":
 
             # Extract a room count independently of intent.
@@ -91,7 +91,6 @@ class HotelResponseProcessor:
             elif intent == "negative":
                 result["availability"] = False
 
-
         elif question_key == "price":
 
             price_data = self.entity_extractor.extract_price(
@@ -100,9 +99,13 @@ class HotelResponseProcessor:
 
             result.update(price_data)
 
-            # A recognised price is sufficient to validate
-            # the price response, even without a yes/no intent.
-            if price_data["quoted_price_per_room_per_night"] is not None:
+            # A recognised price is an informational answer.
+            if (
+                price_data["quoted_price_per_room_per_night"]
+                is not None
+            ):
+                intent = "informational"
+                result["intent"] = intent
                 validation_intent = "positive"
 
         elif question_key == "breakfast":
@@ -129,12 +132,14 @@ class HotelResponseProcessor:
 
             result.update(time_data)
 
-            # Validate extracted times even when the response
-            # does not contain a positive or negative phrase.
+            # Recognised check-in or check-out times are
+            # informational answers.
             if (
                 time_data["check_in_time"]
                 or time_data["check_out_time"]
             ):
+                intent = "informational"
+                result["intent"] = intent
                 validation_intent = "positive"
 
         else:

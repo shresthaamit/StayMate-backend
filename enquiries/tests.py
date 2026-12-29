@@ -2615,6 +2615,34 @@ class HotelResponseProcessorTests(SimpleTestCase):
         self.assertEqual(result["currency"], "NPR")
         self.assertEqual(result["response_status"], "complete")
 
+
+    def test_price_response_has_informational_intent(self):
+        result = self.processor.process_response(
+            "price",
+            "The price is NPR 2500 per room per night.",
+        )
+
+        self.assertEqual(result["intent"], "informational")
+        self.assertEqual(result["response_status"], "complete")
+        self.assertEqual(
+            result["quoted_price_per_room_per_night"],
+            "2500",
+        )
+        self.assertEqual(result["currency"], "NPR")
+
+    def test_check_in_out_response_has_informational_intent(self):
+        result = self.processor.process_response(
+            "check_in_out",
+            "Check-in is at 2 PM and check-out is at 11 AM.",
+        )
+
+        self.assertEqual(result["intent"], "informational")
+        self.assertEqual(result["response_status"], "complete")
+        self.assertEqual(result["check_in_time"], "14:00")
+        self.assertEqual(result["check_out_time"], "11:00")
+
+
+
     
     def test_extracts_24_hour_times(self):
         text = self.normalizer.normalize(
@@ -2655,6 +2683,26 @@ class HotelResponseProcessorTests(SimpleTestCase):
         self.assertEqual(result["response_status"], "complete")
         self.assertIs(result["airport_pickup_available"], True)
 
+
+    def test_processes_nepali_positive_availability_response(self):
+        result = self.processor.process_response(
+            "availability",
+            "कोठा उपलब्ध छ।"
+        )
+
+        self.assertIs(result["availability"], True)
+        self.assertEqual(result["response_status"], "complete")
+        self.assertEqual(result["intent"], "positive")
+
+    def test_processes_nepali_negative_availability_response(self):
+        result = self.processor.process_response(
+            "availability",
+            "कोठा उपलब्ध छैन।"
+        )
+
+        self.assertIs(result["availability"], False)
+        self.assertEqual(result["response_status"], "complete")
+        self.assertEqual(result["intent"], "negative")
 
 class HotelCallingWorkflowTests(SimpleTestCase):
 
