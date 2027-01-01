@@ -2,7 +2,7 @@
 from django.db import transaction
 from django.utils import timezone
 
-from enquiries.models import HotelCall
+from enquiries.models import HotelCall, HotelMatch
 
 from .conversation import HotelConversationEngine
 from .workflow import process_and_store_hotel_response
@@ -128,7 +128,7 @@ class HotelConversationController:
                 "transcript",
                 "status",
                 "started_at",
-                 "completed_at",
+                "completed_at",
                 "updated_at",
             ]
         )
@@ -232,6 +232,12 @@ class HotelConversationController:
 
             call.status = HotelCall.Status.COMPLETED
             call.completed_at = timezone.now()
+
+            HotelMatch.objects.filter(
+                pk=call.hotel_match_id
+            ).update(
+                status=HotelMatch.Status.RESPONDED
+            )
 
             return {
                 "status": call.status,

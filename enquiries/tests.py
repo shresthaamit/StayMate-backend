@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APITestCase
 from unittest.mock import patch
-
+from .serializers import TravellerRequirementSerializer
 from .services import resolve_hotel_contact
 from .models import TravellerRequirement, HotelMatch, HotelCall
 
@@ -48,6 +48,138 @@ from enquiries.calling.voice_sessions import (
 
 User = get_user_model()
 
+class TravellerRequirementSerializerTests(TestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="requirementtest",
+            email="requirementtest@example.com",
+            password="TestPassword123!"
+        )
+
+        self.valid_data = {
+            "country": "Nepal",
+            "province": "Gandaki",
+            "city": "Pokhara",
+            "area": "Lakeside",
+            "check_in_date": date.today() + timedelta(days=10),
+            "check_out_date": date.today() + timedelta(days=12),
+            "adults": 2,
+            "children": 1,
+            "rooms": 1,
+            "min_budget_per_night": Decimal("2000.00"),
+            "max_budget_per_night": Decimal("8000.00"),
+            "currency": "NPR",
+            "preferred_hotel_types": ["hotel"],
+            "minimum_star_rating": 3,
+            "required_facilities": ["breakfast"],
+            "special_requests": "Airport pickup preferred.",
+        }
+
+    def test_valid_requirement_data(self):
+        serializer = TravellerRequirementSerializer(
+            data=self.valid_data
+        )
+
+        self.assertTrue(
+            serializer.is_valid(),
+            serializer.errors
+        )
+
+    def test_check_out_must_be_after_check_in(self):
+        data = self.valid_data.copy()
+        data["check_out_date"] = data["check_in_date"]
+
+        serializer = TravellerRequirementSerializer(data=data)
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("check_out_date", serializer.errors)
+
+    def test_check_out_cannot_be_before_check_in(self):
+        data = self.valid_data.copy()
+        data["check_out_date"] = (
+            data["check_in_date"] - timedelta(days=1)
+        )
+
+        serializer = TravellerRequirementSerializer(data=data)
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("check_out_date", serializer.errors)
+
+    def test_maximum_budget_cannot_be_less_than_minimum(self):
+        data = self.valid_data.copy()
+        data["min_budget_per_night"] = Decimal("9000.00")
+        data["max_budget_per_night"] = Decimal("5000.00")
+
+        serializer = TravellerRequirementSerializer(data=data)
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("max_budget_per_night", serializer.errors)
+
+    def test_equal_minimum_and_maximum_budget_is_valid(self):
+        data = self.valid_data.copy()
+        data["min_budget_per_night"] = Decimal("5000.00")
+        data["max_budget_per_night"] = Decimal("5000.00")
+
+        serializer = TravellerRequirementSerializer(data=data)
+
+        self.assertTrue(
+            serializer.is_valid(),
+            serializer.errors
+        )
+
+    def test_partial_update_validates_against_existing_dates(self):
+        requirement = TravellerRequirement.objects.create(
+            user=self.user,
+            country="Nepal",
+            province="Gandaki",
+            city="Pokhara",
+            area="Lakeside",
+            check_in_date=date.today() + timedelta(days=10),
+            check_out_date=date.today() + timedelta(days=12),
+            adults=2,
+            children=0,
+            rooms=1,
+            currency="NPR",
+        )
+
+        serializer = TravellerRequirementSerializer(
+            requirement,
+            data={
+                "check_out_date": date.today() + timedelta(days=5)
+            },
+            partial=True
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("check_out_date", serializer.errors)
+
+    def test_partial_update_validates_against_existing_budget(self):
+        requirement = TravellerRequirement.objects.create(
+            user=self.user,
+            country="Nepal",
+            province="Gandaki",
+            city="Pokhara",
+            check_in_date=date.today() + timedelta(days=10),
+            check_out_date=date.today() + timedelta(days=12),
+            adults=2,
+            children=0,
+            rooms=1,
+            min_budget_per_night=Decimal("3000.00"),
+            max_budget_per_night=Decimal("8000.00"),
+            currency="NPR",
+        )
+
+        serializer = TravellerRequirementSerializer(
+            requirement,
+            data={
+                "min_budget_per_night": Decimal("10000.00")
+            },
+            partial=True
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("max_budget_per_night", serializer.errors)
 class HotelMatchAPITests(APITestCase):
 
     def setUp(self):
