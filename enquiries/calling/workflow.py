@@ -87,6 +87,7 @@ def process_and_store_hotel_response(
         "question_key",
         "response_status",
         "raw_response",
+     
     }
 
     # Merge only fields supplied by the latest response.
@@ -180,6 +181,15 @@ def process_and_store_hotel_response(
         )
 
     merged_answer["response_status"] = response_status
+    # Preserve the informational intent for completed price answers.
+    if (
+        question_key == "price"
+        and response_status == "complete"
+        and merged_answer.get(
+            "quoted_price_per_room_per_night"
+        ) is not None
+    ):
+        merged_answer["intent"] = "informational"
 
     # Save the merged answer without removing other questions.
     answers[question_key] = merged_answer

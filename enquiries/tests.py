@@ -2866,7 +2866,43 @@ class HotelCallingWorkflowTests(SimpleTestCase):
         self.assertEqual(result["response_status"], "unknown")
         self.assertIsNone(result.get("airport_pickup"))
 
+class HotelResponsePersistenceTests(TestCase):
 
+    @patch("enquiries.calling.workflow.HotelCall.objects.select_for_update")
+    def test_currency_clarification_preserves_price_intent(
+        self,
+        mock_select_for_update,
+    ):
+        call = type("FakeCall", (), {})()
+        call.pk = 1
+        call.response_data = {}
+        call.transcript = []
+        call.save = lambda **kwargs: None
+        mock_select_for_update.return_value.get.return_value = call
+
+        # First response provides the price amount but no currency.
+        process_and_store_hotel_response(
+            call,
+            "price",
+            "The price is 6000 per room per night.",
+        )
+
+        # Second response provides only the currency.
+        process_and_store_hotel_response(
+            call,
+            "price",
+            "The currency is Nepalese rupees NPR.",
+        )
+
+        answer = call.response_data["answers"]["price"]
+
+        self.assertEqual(
+            answer["quoted_price_per_room_per_night"],
+            "6000",
+        )
+        self.assertEqual(answer["currency"], "NPR")
+        self.assertEqual(answer["response_status"], "complete")
+        self.assertEqual(answer["intent"], "informational")
 
 class ModularHotelResponseProcessorTests(SimpleTestCase):
 
